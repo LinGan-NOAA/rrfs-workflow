@@ -14,5 +14,4 @@
 ./ush/setup.sh
 ./ush/NCL/NCL_ICs_BCs/generate_ICs_BCs.sh
 ./ush/cmp_expt_to_baseline.sh
-./ush/setup_firewx.sh
 ./ecf/*
