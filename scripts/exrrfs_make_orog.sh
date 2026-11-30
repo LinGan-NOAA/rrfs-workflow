@@ -78,10 +78,10 @@ APRUN="time"
 #
 #-----------------------------------------------------------------------
 #
-if [[ "${WGF}" = "firewx" ]]; then
+if [ "${WGF}" = "firewx" ]; then
   hh="${CDATE:8:2}"
   firewx_loc="${COMrrfs}/firewx_input/rrfs_firewx_loc"
-  if [[ -s "${firewx_loc}" ]]; then
+  if [ -s "${firewx_loc}" ]; then
     LAT_CTR=""
     LON_CTR=""
     if [[ -s "${firewx_loc}" ]]; then
@@ -164,7 +164,7 @@ blat=0
 input_redirect_fn="INPS"
 orogfile="none"
 
-echo "${mtnres}" "${lonb}" "${latb}" "${jcap}" "${NR}" "${NF1}" "${NF2}" "${efac}" "${blat}" > "${input_redirect_fn}"
+echo ${mtnres} ${lonb} ${latb} ${jcap} ${NR} ${NF1} ${NF2} ${efac} ${blat} > "${input_redirect_fn}"
 #
 # The following two inputs are read in as strings, so they must be quoted
 # in the input file.
@@ -191,7 +191,7 @@ print_info_msg "Starting orography file generation..."
 export pgm="ufs_util_orog"
 . prep_step
 
-${APRUN} "${EXECrrfs}"/"${pgm}" < "${input_redirect_fn}" >>"${pgmout}" 2>"${DATA}"/raw_topo/tmp/errfile
+${APRUN} "${EXECrrfs}"/${pgm} < "${input_redirect_fn}" >>"${pgmout}" 2>"${DATA}"/raw_topo/tmp/errfile
 export err=$?; err_chk
 mv "${DATA}"/raw_topo/tmp/errfile "${DATA}"/raw_topo/tmp/errfile_orog
 
@@ -222,18 +222,18 @@ mv "${raw_orog_fp_orig}" "${raw_orog_fp}"
 suites=( "FV3_RAP" "FV3_HRRR" "FV3_HRRR_gf" "FV3_GFS_v15_thompson_mynn_lam3km" "FV3_GFS_v17_p8" )
 suite_has_gwd=0
 for suite in "${suites[@]}"; do
-  if [[ "${CCPP_PHYS_SUITE}" = "${suite}" ]]; then
+  if [ "${CCPP_PHYS_SUITE}" = "${suite}" ]; then
     suite_has_gwd=1
     break
   fi
 done
-if [[ "${suite_has_gwd}" -eq 1 ]]; then
+if [ "${suite_has_gwd}" -eq 1 ]; then
   cd "${DATA}"/temp_orog_data || err_exit "Failed to cd into ${DATA}/temp_orog_data"
   mosaic_fn_gwd="${CRES}${DOT_OR_USCORE}mosaic.halo${NH4}.nc"
   mosaic_fp_gwd="${COMrrfs}/${RUN}.${PDY}/${cyc}/input/${mosaic_fn_gwd}"
   grid_fn_gwd=$( get_charvar_from_netcdf "${mosaic_fp_gwd}" "gridfiles" )
   export err=$?
-  if [[ ${err} -ne 0 ]]; then
+  if [ ${err} -ne 0 ]; then
     err_exit "get_charvar_from_netcdf function failed."
   fi
   grid_fp_gwd="${COMrrfs}/${RUN}.${PDY}/${cyc}/input/${grid_fn_gwd}"
@@ -255,7 +255,7 @@ EOF
   export pgm="ufs_util_orog_gsl"
   . prep_step
 
-  ${APRUN} "${EXECrrfs}"/"${pgm}" < "${input_redirect_fn}" >>"${pgmout}" 2>"${DATA}"/raw_topo/tmp/errfile
+  ${APRUN} "${EXECrrfs}"/${pgm} < "${input_redirect_fn}" >>"${pgmout}" 2>"${DATA}"/raw_topo/tmp/errfile
   export err=$?; err_chk
   mv "${DATA}"/raw_topo/tmp/errfile "${DATA}"/raw_topo/tmp/errfile_orog_gsl
 
@@ -300,10 +300,10 @@ fi
 #
 #-----------------------------------------------------------------------
 #
-if [[ "${GRID_GEN_METHOD}" = "GFDLgrid" ]]; then
+if [ "${GRID_GEN_METHOD}" = "GFDLgrid" ]; then
   res="${GFDLgrid_RES}"
   refine_ratio="${GFDLgrid_REFINE_RATIO}"
-elif [[ "${GRID_GEN_METHOD}" = "ESGgrid" ]]; then
+elif [ "${GRID_GEN_METHOD}" = "ESGgrid" ]; then
   res="${CRES:1}"
   refine_ratio="1"
 fi
@@ -388,7 +388,7 @@ print_info_msg "Starting filtering of orography..."
 export pgm="ufs_util_filter_topo"
 . prep_step
 
-${APRUN} "${EXECrrfs}"/"${pgm}" >>"${pgmout}" 2>"${DATA}"/raw_topo/tmp/errfile
+${APRUN} "${EXECrrfs}"/${pgm} >>"${pgmout}" 2>"${DATA}"/raw_topo/tmp/errfile
 export err=$?; err_chk
 mv "${DATA}"/raw_topo/tmp/errfile "${DATA}"/raw_topo/tmp/errfile_filter_topo
 #
@@ -445,7 +445,7 @@ for halo_num in "${halo_num_list[@]}"; do
 
   . prep_step
 
-  ${APRUN} "${EXECrrfs}"/"${pgm}" < "${nml_fn}" >>"${pgmout}" 2>"${DATA}"/raw_topo/tmp/errfile
+  ${APRUN} "${EXECrrfs}"/${pgm} < "${nml_fn}" >>"${pgmout}" 2>"${DATA}"/raw_topo/tmp/errfile
   export err=$?; err_chk
   mv "${DATA}"/raw_topo/tmp/errfile "${DATA}"/raw_topo/tmp/errfile_shave_"${halo_num}"
   cpreq -p "${shaved_fp}" "${COMrrfs}"/"${RUN}"."${PDY}"/"${cyc}"/input/
