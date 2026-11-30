@@ -71,6 +71,8 @@ jobs:
         with:
           # Never clone external submodules during static shell linting.
           submodules: false
+          # This workflow only reads repository contents; it does not need Git credentials.
+          persist-credentials: false
 
       # Restore cached binaries read-only on PRs to prevent cache poisoning.
       - name: Restore cached tools (PR read-only)
