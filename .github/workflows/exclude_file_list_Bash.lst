@@ -11,4 +11,8 @@
 ./ush/load_modules_wflow.sh
 ./ush/prod_clone/*
 ./ush/bash_utils/*
+./ush/setup.sh
+./ush/NCL/NCL_ICs_BCs/generate_ICs_BCs.sh
+./ush/cmp_expt_to_baseline.sh
+./ush/setup_firewx.sh
 ./ecf/*
