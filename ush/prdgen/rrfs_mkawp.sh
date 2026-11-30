@@ -24,6 +24,7 @@ gridspacing="$3"
 compress_type="c3"
 
 runRRFS="000 003 006 009 012 015 018 021 024 027 030 033 036 039 042 045 048 051 054 057 060 066 072 078 084"
+# shellcheck disable=SC1009
 if echo "${runRRFS}" | grep -q -w "${fhr}"; then
   # Processing AWIPS grid (RRFS North America grid - 3 km or 13 km)
   export INPUTfile="${COMOUT}/rrfs.t${cyc}z.${inputfile}.${gridspacing}.f${fhr}.na.grib2"
@@ -42,7 +43,7 @@ if echo "${runRRFS}" | grep -q -w "${fhr}"; then
   # Only grab records that need WMO headers for AWIPS
   # shellcheck disable=SC2086
   "${WGRIB2}" "${INPUTfile}" | grep -F -f "${PARMrrfs}/wmo/rrfsparams_${gridspacing}" | "${WGRIB2}" -i "${INPUTfile}" -new_grid_winds grid -set_grib_type same -grib "input.t${cyc}z.${inputfile}.${gridspacing}.f${fhr}.na.grib2"
-  # shellcheck disable=SC1073,SC2086
+  # shellcheck disable=SC1126,SC1073,SC2086
   "${WGRIB2}" "input.t${cyc}z.${inputfile}.${gridspacing}.f${fhr}.na.grib2" -set_bitmap 1 -set_grib_type "${compress_type}" \
   # shellcheck disable=SC1126,SC1072,SC2215
   -new_grid_winds grid -new_grid_vectors "UGRD:VGRD:USTM:VSTM" \
