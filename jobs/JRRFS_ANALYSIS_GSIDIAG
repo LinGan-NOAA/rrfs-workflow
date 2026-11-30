@@ -13,7 +13,7 @@ export EXECrrfs=${EXECrrfs:-${HOMErrfs}/exec}
 export FIXrrfs=${FIXrrfs:-${HOMErrfs}/fix}
 export PARMrrfs=${PARMrrfs:-${HOMErrfs}/parm}
 export USHrrfs=${USHrrfs:-${HOMErrfs}/ush}
-export COMrrfs=${COMrrfs:-$(compath.py -o ${NET}/"${rrfs_ver}")}
+export COMrrfs=${COMrrfs:-$(compath.py -o "${NET}"/"${rrfs_ver}")}
 
 #-----------------------------------------------------------------------
 # RRFS GSIDIAG
@@ -35,7 +35,7 @@ case "${WGF}" in
     ;;
 esac
 export CYCLE_TYPE=${CYCLE_TYPE:-prod}
-if [ "${CYCLE_TYPE}" = "spinup" ]; then
+if [[ "${CYCLE_TYPE}" = "spinup" ]]; then
   export umbrella_analysis_data=${umbrella_analysis_data:-${DATAROOT}/rrfs_analysis_gsi_spinup_${cyc}_${rrfs_ver_2d}_${envir}/${WGF}}
 else
   export umbrella_analysis_data=${umbrella_analysis_data:-${DATAROOT}/rrfs_analysis_gsi_${cyc}_${rrfs_ver_2d}_${envir}/${WGF}}
@@ -84,16 +84,16 @@ the specified cycle.
 # Define COM directories
 #-----------------------------------------------------------------------
 
-if [ "${CYCLE_TYPE}" = "spinup" ]; then
-  export COMOUT=${COMOUT:-$(compath.py -o ${NET}/"${rrfs_ver}"/"${RUN}"."${PDY}"/"${cyc}"_spinup/analysis)}
+if [[ "${CYCLE_TYPE}" = "spinup" ]]; then
+  export COMOUT=${COMOUT:-$(compath.py -o "${NET}"/"${rrfs_ver}"/"${RUN}"."${PDY}"/"${cyc}"_spinup/analysis)}
 else
-  export COMOUT=${COMOUT:-$(compath.py -o ${NET}/"${rrfs_ver}"/"${RUN}"."${PDY}"/"${cyc}"/analysis)}
+  export COMOUT=${COMOUT:-$(compath.py -o "${NET}"/"${rrfs_ver}"/"${RUN}"."${PDY}"/"${cyc}"/analysis)}
 fi
 mkdir -p "${COMOUT}"
 
 # SATBIAS_OUT directory for cycling bias correction files
 
-export SATBIAS_OUT=$(compath.py -o ${NET}/"${rrfs_ver}"/satbias/satbias."${PDY}")
+export SATBIAS_OUT=$(compath.py -o "${NET}"/"${rrfs_ver}"/satbias/satbias."${PDY}")
 mkdir -p "${SATBIAS_OUT}"
 
 #-----------------------------------------------------------------------
@@ -106,7 +106,7 @@ env
 "${HOMErrfs}"/scripts/exrrfs_analysis_gsidiag.sh
 export err=$?; err_chk
 
-if [ -e "${pgmout}" ]; then
+if [[ -e "${pgmout}" ]]; then
   cat "${pgmout}"
 fi
 
@@ -123,7 +123,7 @@ In directory:    \"${scrfunc_dir}\"
 ##################################################
 # Remove the Temporary working directory
 ##################################################
-if [ "${KEEPDATA^^}" != YES ]; then
+if [[ "${KEEPDATA^^}" != YES ]]; then
   cd "${DATAROOT}"
   rm -rf "${DATA}"
 fi
