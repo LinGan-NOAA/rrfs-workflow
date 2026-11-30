@@ -311,8 +311,9 @@ if  [[ ${regional_ensemble_option:-1} -eq 1 || ${l_both_fv3sar_gfs_ens} = ".true
 
     ;;
   "JET" | "HERA" | "ORION" | "HERCULES")
-
+    # shellcheck disable=SC2128
     for loop in ${loops}; do
+      # shellcheck disable=SC2045
       for timelist in $(ls "${COMINgfs}"/*.gdas.t*z.atmf"${loop}".mem080."${ftype}"); do
         availtimeyy=$(basename "${timelist}" | cut -c 1-2)
         availtimeyyyy=20${availtimeyy}

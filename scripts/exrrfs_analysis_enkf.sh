@@ -200,6 +200,7 @@ for imem in  $(seq 1 "${nens}") ensmean; do
       fi
     done
   else
+    # shellcheck disable=SC2045
     for diagfile0 in $(ls  "${COMOUT}"/"${memchar}"/analysis/diag*"${OB_TYPE}"*ges* ) ; do
       if [[ -s "${diagfile0}" ]]; then
          diagfile=$(basename  "${diagfile0}")

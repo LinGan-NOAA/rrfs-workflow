@@ -909,6 +909,7 @@ fi
 
 num_fhrs=( "${#FCST_LEN_HRS_CYCLES[@]}" )
 ihh=$( expr "${HH}" + 0 )
+# shellcheck disable=SC2128
 if [[ "${num_fhrs}" -gt "${ihh}" ]]; then
    FCST_LEN_HRS_thiscycle=${FCST_LEN_HRS_CYCLES[${ihh}]}
 else

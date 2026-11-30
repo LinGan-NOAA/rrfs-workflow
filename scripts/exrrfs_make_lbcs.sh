@@ -841,6 +841,7 @@ ${settings}"
 #
 #-----------------------------------------------------------------------
 #
+  # shellcheck disable=SC1009
   if [[ "${PREDEF_GRID_NAME}" = "RRFS_FIREWX_1.5km" ]]; then
     sp_lon=$(echo "${LON_CTR} + 360" | bc -l)
     sp_lat=$(echo "(90 - ${LAT_CTR}) * -1" | bc -l)
@@ -855,6 +856,7 @@ ${settings}"
     if [[ ! -s "${extrn_mdl_staging_dir}"/"${fn_grib2}" ]]; then
       echo "FATAL ERROR: FIREWX LBCS file not found ${extrn_mdl_staging_dir}/${fn_grib2}"
     fi
+    # shellcheck disable=SC1072,SC1126
     wgrib2 "${extrn_mdl_staging_dir}"/"${fn_grib2}" -set_grib_type c3b \
       # shellcheck disable=SC2215
       -new_grid_winds grid -new_grid "${gridspecs}" "${extrn_mdl_staging_dir}"/"${fn_grib2_subset}"
