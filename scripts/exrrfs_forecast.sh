@@ -695,6 +695,7 @@ fi
 # Set paths to surface climatology fix files in namelist for firewx configuration
 # Rewrite the default center lat/lon values in the namelist, if needed.
 if [[ ${WGF} = "firewx" ]]; then
+  # shellcheck disable=SC2119 # This helper intentionally takes no arguments.
   set_FV3nml_sfc_climo_filenames
   export err=$?
   if [[ "$err" -ne 0 ]]; then

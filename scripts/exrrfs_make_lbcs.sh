@@ -846,7 +846,9 @@ ${settings}"
     sp_lat=$(echo "(90 - ${LAT_CTR}) * -1" | bc -l)
     gridspecs="rot-ll:${sp_lon}:${sp_lat}:0 -10:801:0.025 -10:801:0.025"
     lbc_spec_fhrs=( "${EXTRN_MDL_LBC_SPEC_FHRS[${i}]}" )
+    # shellcheck disable=SC2178
     fcst_hhh=$(( lbc_spec_fhrs - EXTRN_MDL_LBCS_OFFSET_HRS ))
+    # shellcheck disable=SC2128
     fcst_hhh_FV3LAM=`printf %3.3i "${fcst_hhh}"`
     fn_grib2_subset=rrfs.t${hh}z.natlev.f${fcst_hhh_FV3LAM}.subset.grib2
 
@@ -854,6 +856,7 @@ ${settings}"
       echo "FATAL ERROR: FIREWX LBCS file not found ${extrn_mdl_staging_dir}/${fn_grib2}"
     fi
     wgrib2 "${extrn_mdl_staging_dir}"/"${fn_grib2}" -set_grib_type c3b \
+      # shellcheck disable=SC2215
       -new_grid_winds grid -new_grid "${gridspecs}" "${extrn_mdl_staging_dir}"/"${fn_grib2_subset}"
     export err=$?; err_chk
     mv "${extrn_mdl_staging_dir}"/"${fn_grib2_subset}" "${extrn_mdl_staging_dir}"/"${fn_grib2}"
@@ -877,7 +880,9 @@ ${settings}"
 # that of the external model since their start times may be offset).
 #
   lbc_spec_fhrs=( "${EXTRN_MDL_LBC_SPEC_FHRS[${i}]}" )
+  # shellcheck disable=SC2178
   fcst_hhh=$(( lbc_spec_fhrs - EXTRN_MDL_LBCS_OFFSET_HRS ))
+  # shellcheck disable=SC2128
   fcst_hhh_FV3LAM=`printf %3.3i "${fcst_hhh}"`
 
 # copy results to COMOUT for longer time disk storage.
