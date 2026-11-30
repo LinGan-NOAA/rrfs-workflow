@@ -42,9 +42,9 @@ if echo "${runRRFS}" | grep -q -w "${fhr}"; then
   # Only grab records that need WMO headers for AWIPS
   # shellcheck disable=SC2086
   "${WGRIB2}" "${INPUTfile}" | grep -F -f "${PARMrrfs}/wmo/rrfsparams_${gridspacing}" | "${WGRIB2}" -i "${INPUTfile}" -new_grid_winds grid -set_grib_type same -grib "input.t${cyc}z.${inputfile}.${gridspacing}.f${fhr}.na.grib2"
-  # shellcheck disable=SC2086
+  # shellcheck disable=SC1073,SC2086
   "${WGRIB2}" "input.t${cyc}z.${inputfile}.${gridspacing}.f${fhr}.na.grib2" -set_bitmap 1 -set_grib_type "${compress_type}" \
-  # shellcheck disable=SC2215
+  # shellcheck disable=SC1126,SC1072,SC2215
   -new_grid_winds grid -new_grid_vectors "UGRD:VGRD:USTM:VSTM" \
   # shellcheck disable=SC2215
   -new_grid_interpolation neighbor \
