@@ -92,7 +92,9 @@ if [[ ${WGF} = "firewx" ]]; then
   hh="${CDATE:8:2}"
   firewx_loc="${COMrrfs}/firewx_input/rrfs_firewx_loc"
   if [[ -s ${firewx_loc} ]]; then
+    # shellcheck disable=SC2006
     LAT_CTR=`grep ${hh}z $firewx_loc | awk '{print $2}'`
+    # shellcheck disable=SC2006
     LON_CTR=`grep ${hh}z $firewx_loc | awk '{print $3}'`
   else
     echo "WARNING:  Did not find firewx_loc to to set center point.  Will default to DC region"
@@ -588,12 +590,14 @@ if [[ "${BKTYPE}" -eq 0 ]]; then
         if [[ $(( 10#${cyc} % 6 )) -ne 0 ]]; then
 
           if [[ -e ${FIXLAM}/115_nodes_det/routehandle_fb01 ]]; then
+           # shellcheck disable=SC2006
            files=`ls ${FIXLAM}/115_nodes_det/routehandle_fb??`
 	   echo "#! /bin/sh" > ./para_copy.sh
            for fl in $files
            do
              echo "cpreq $fl ${DATA}/" >> ./para_copy.sh
            done
+     # shellcheck disable=SC2006           
 	   cpprocs=`cat ./para_copy.sh | grep routehandle | wc -l`
 	   #mpiexec -n ${cpprocs} -ppn ${cpprocs} --cpu-bind core cfp ./para_copy.sh
 	   rm ./para_copy.sh
@@ -604,12 +608,14 @@ if [[ "${BKTYPE}" -eq 0 ]]; then
         else
 
           if [[ -e ${FIXLAM}/154_nodes_det/routehandle_fb01 ]]; then
+            # shellcheck disable=SC2006
 	   files=`ls ${FIXLAM}/154_nodes_det/routehandle_fb??`
 	   echo "#! /bin/sh" > ./para_copy.sh
            for fl in $files
            do
              echo "cpreq $fl ${DATA}/" >> ./para_copy.sh
            done
+     # shellcheck disable=SC2006
 	   cpprocs=`cat ./para_copy.sh | grep routehandle | wc -l`
 	   #mpiexec -n ${cpprocs} -ppn ${cpprocs} --cpu-bind core cfp ./para_copy.sh
 	   rm ./para_copy.sh
@@ -639,12 +645,14 @@ else # not cycling
          # as above: the cycle, not the forecast length, chooses the namelist
          if [[ $(( 10#${cyc} % 6 )) -ne 0 ]]; then
           if [[ -e ${FIXLAM}/115_nodes_det/routehandle_fb01 ]]; then
+           # shellcheck disable=SC2006
            files=`ls ${FIXLAM}/115_nodes_det/routehandle_fb??`
 	   echo "#! /bin/sh" > ./para_copy.sh
            for fl in $files
            do
              echo "cpreq $fl ${DATA}/" >> ./para_copy.sh
            done
+    # shellcheck disable=SC2006
 	   cpprocs=`cat ./para_copy.sh | grep routehandle | wc -l`
 	   mpiexec -n ${cpprocs} -ppn ${cpprocs} --cpu-bind core cfp ./para_copy.sh  # ci-skip: launcher_trap
 	   rm ./para_copy.sh
@@ -654,12 +662,14 @@ else # not cycling
          else
 
           if [[ -e ${FIXLAM}/154_nodes_det/routehandle_fb01 ]]; then
+	   # shellcheck disable=SC2006
 	   files=`ls ${FIXLAM}/154_nodes_det/routehandle_fb??`
 	   echo "#! /bin/sh" > ./para_copy.sh
            for fl in $files
            do
              echo "cpreq $fl ${DATA}/" >> ./para_copy.sh
            done
+     # shellcheck disable=SC2006
 	   cpprocs=`cat ./para_copy.sh | grep routehandle | wc -l`
 	   mpiexec -n ${cpprocs} -ppn ${cpprocs} --cpu-bind core cfp ./para_copy.sh  # ci-skip: launcher_trap
 	   rm ./para_copy.sh
@@ -879,6 +889,7 @@ if [[ $FCST_LEN_HRS -gt 0 ]]; then
   read -a restart_hrs <<< "${RESTART_HRS}"
   num_restart_hrs=${#restart_hrs[*]}
   for (( ih_rst=${num_restart_hrs}-1; ih_rst>=0; ih_rst-- )); do
+    # shellcheck disable=SC2006
     cdate_restart_hr=`$NDATE +${restart_hrs[ih_rst]} ${PDY}${cyc}`
     rst_yyyymmdd="${cdate_restart_hr:0:8}"
     rst_hh="${cdate_restart_hr:8:2}"
@@ -927,6 +938,7 @@ if [[ "${DO_FCST_RESTART}" = "TRUE" ]] && [[ $coupler_res_ct -gt 0 ]] && [[ $FCS
   read -a restart_hrs <<< "${RESTART_HRS}"
   num_restart_hrs=${#restart_hrs[*]}
   for (( ih_rst=${num_restart_hrs}-1; ih_rst>=0; ih_rst-- )); do
+    # shellcheck disable=SC2006
     cdate_restart_hr=`$NDATE +${restart_hrs[ih_rst]} ${PDY}${cyc}`
     rst_yyyymmdd="${cdate_restart_hr:0:8}"
     rst_hh="${cdate_restart_hr:8:2}"
@@ -1111,6 +1123,7 @@ if [[ $acsnow_ct -eq 0 ]] && [[ ! ${WGF} = "firewx" ]]; then
     mv sfc_data_acsnow.nc sfc_data.nc
   fi
 fi
+# shellcheck disable=SC2103
 cd ..
 #
 

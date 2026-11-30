@@ -158,6 +158,7 @@ fi
 #
 #---------------------------------------------------------------------
 #
+# shellcheck disable=SC2140
 echo "regional_ensemble_option is ","${regional_ensemble_option:-1}"
 print_info_msg "${VERBOSE}" "FIX_GSI is ${FIX_GSI}"
 print_info_msg "${VERBOSE}" "fixgriddir is ${fixgriddir}"

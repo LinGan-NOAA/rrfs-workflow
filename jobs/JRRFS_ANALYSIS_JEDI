@@ -43,6 +43,7 @@ if [[ "${WGF}" = "enkf" ]] || [[ "${WGF}" = "ensf" ]]; then
     export mem_num=""
   else
     export ENSMEM_INDX=${MEMBER_NAME}
+    # shellcheck disable=SC2116
     export mem_num=m$(echo "${ENSMEM_INDX}")
   fi
   export DO_ENSEMBLE="TRUE"

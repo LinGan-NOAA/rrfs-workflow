@@ -25,6 +25,7 @@ if [[ "${WGF}" = "enkf" ]] || [[ "${WGF}" = "ensf" ]]; then
 else
   export ENSMEM_INDX=""
 fi
+# shellcheck disable=SC2116
 export mem_num=m$(echo "${ENSMEM_INDX}")
 
 if [[ "${DO_ENSEMBLE}" = "TRUE" ]]; then

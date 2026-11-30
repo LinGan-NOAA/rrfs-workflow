@@ -123,17 +123,21 @@ else
 fi
 
 (( NFILE=1 ))
-
+# shellcheck disable=SC2006
 YYYY=`echo "${PDY}" | cut -c1-4`
+# shellcheck disable=SC2006
 MM=`echo "${PDY}" | cut -c5-6`
+# shellcheck disable=SC2006
 DD=`echo "${PDY}" | cut -c7-8`
 CYCLE=${PDY}${cyc}
 
 STARTDATE=${YYYY}-${MM}-${DD}_${cyc}:00:00
 endtime=$(${NDATE} "${FHRLIM}" "${YYYY}""${MM}""${DD}""${cyc}")
-
+# shellcheck disable=SC2006
 YYYY=`echo "${endtime}" | cut -c1-4`
+# shellcheck disable=SC2006
 MM=`echo "${endtime}" | cut -c5-6`
+# shellcheck disable=SC2006
 DD=`echo "${endtime}" | cut -c7-8`
 
 FINALDATE=${YYYY}-${MM}-${DD}_${cyc}:00:00
@@ -217,7 +221,7 @@ do
   else
     err_exit "ABORTING due to bad model selection for this script."
   fi
-
+  # shellcheck disable=SC2006
   datestr=`date`
   echo top of loop after found needed log file for "${fhr}" at "${datestr}"
 
@@ -259,7 +263,7 @@ ln -sf ./itag                              fort.11
   fi
 
   mv "${DATA}"/profilm_int "${DATA}"/profilm.c1."${tmmark}"
-
+  # shellcheck disable=SC2003,SC2006
   fhr=`expr "${fhr}" + "${INCR}"`
 
   if [[ "${fhr}" -lt 10 ]]; then

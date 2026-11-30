@@ -315,8 +315,9 @@ if  [[ ${regional_ensemble_option:-1} -eq 1 || ${l_both_fv3sar_gfs_ens} = ".true
 
     ;;
   "JET" | "HERA" | "ORION" | "HERCULES")
-
+    # shellcheck disable=SC2128
     for loop in ${loops}; do
+      # shellcheck disable=SC2045
       for timelist in $(ls "${COMINgfs}"/*.gdas.t*z.atmf"${loop}".mem080."${ftype}"); do
         availtimeyy=$(basename "${timelist}" | cut -c 1-2)
         availtimeyyyy=20${availtimeyy}
@@ -383,6 +384,7 @@ if [[ "${regional_ensemble_option:-1}" -eq 5 ]]  && [[ "${BKTYPE}" != 1  ]]; the
     nummem_gfs=$((nummem_gfs - 3 ))
   fi
   nummem_fv3sar=${NUM_ENS_MEMBERS}
+  # shellcheck disable=SC2003,SC2006
   nummem=`expr "${nummem_gfs}" + "${nummem_fv3sar}"`
   print_info_msg "${VERBOSE}" "Do hybrid with FV3LAM ensemble"
   ifhyb=.true.
@@ -744,8 +746,10 @@ if [[ ${GSI_TYPE} == "ANALYSIS" && ${anav_type} == "conv_dbz" ]]; then
     fi
   fi
 fi
+# shellcheck disable=SC2003,SC2006
 naensloc=`expr "${nsclgrp}" \* "${ngvarloc}" + "${nsclgrp}" - 1`
 if [[ "${assign_vdl_nml}" = ".true." ]]; then
+  # shellcheck disable=SC2003,SC2006
   nsclgrp=`expr "${nsclgrp}" \* "${ngvarloc}"`
   ngvarloc=1
 fi
@@ -932,7 +936,7 @@ if [[ "${DO_RADDA}" = "TRUE" ]]; then
 
       break
     fi
-
+    # shellcheck disable=SC2003,SC2006
     satcounter=` expr "${satcounter}" + 1 `
   done
 
@@ -1117,6 +1121,7 @@ if [[ "${DO_GSIDIAG_OFFLINE}" = "FALSE" ]]; then
          cat "${diag_files[@]}" > diag_"${type}"_"${string}"."${YYYYMMDDHH}"
          cpreq diag_"${type}"_"${string}"."${YYYYMMDDHH}" "${COMOUT}"
          echo "diag_${type}_${string}.${YYYYMMDDHH}" >> listrad_bin
+         # shellcheck disable=SC2003,SC2006
          numfile_rad_bin=`expr "${numfile_rad_bin}" + 1`
       fi
     done
