@@ -151,7 +151,7 @@ for imem in $(seq 1 "${NUM_ENS_MEMBERS}"); do
   bkpath=${FORECAST_INPUT_PRODUCT}/${memchar}/INPUT
 
   # a member without a restart coupler.res is a cold start, which GETKF cannot read
-  if [ ! -r "${bkpath}/coupler.res" ]; then
+  if [[ ! -r "${bkpath}/coupler.res" ]]; then
     ncold=$(( ncold + 1 ))
   fi
 
@@ -257,7 +257,7 @@ ln -snf "${RDASAPP_DIR}"/fix/expr_data/fv3_2024052700/DataFix .
 #
 #-----------------------------------------------------------------------
 #
-if [ ${ncold} -gt 0 ]; then
+if [[ "${ncold}" -gt 0 ]]; then
   echo "${ncold} member(s) have no restart files (cold start) - no EnKF update this cycle"
   exit 0
 fi
@@ -271,15 +271,15 @@ fi
 #
 export OMP_NUM_THREADS=1
 export pgm="fv3jedi_letkf.x"
-cpreq -p "${EXECrrfs}"/${pgm} ./${pgm}
+cpreq -p "${EXECrrfs}"/"${pgm}" ./"${pgm}"
 
 . prep_step
 
-${APRUN} ./${pgm} ${jedi_yaml} >>"${pgmout}" 2>errfile
+${APRUN} ./"${pgm}" "${jedi_yaml}" >>"${pgmout}" 2>errfile
 export err=$?; err_chk
 cp "${pgmout}" "${COMOUT}"/analysis/"${RUN}".t"${HH}"z.jediout_getkf.tm00
 cp "${JCB_CONFIG_ENKF}" "${COMOUT}"/analysis
-cp ${jedi_yaml} "${COMOUT}"/analysis/${jedi_yaml}
+cp "${jedi_yaml}" "${COMOUT}"/analysis/"${jedi_yaml}"
 mv errfile errfile_jedi_enkf
 
 print_info_msg "
