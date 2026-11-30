@@ -856,7 +856,7 @@ ${settings}"
     if [[ ! -s "${extrn_mdl_staging_dir}"/"${fn_grib2}" ]]; then
       echo "FATAL ERROR: FIREWX LBCS file not found ${extrn_mdl_staging_dir}/${fn_grib2}"
     fi
-    # shellcheck disable=SC1072,SC1126
+    # shellcheck disable=SC1073,SC1072,SC1126
     wgrib2 "${extrn_mdl_staging_dir}"/"${fn_grib2}" -set_grib_type c3b \
       # shellcheck disable=SC2215
       -new_grid_winds grid -new_grid "${gridspecs}" "${extrn_mdl_staging_dir}"/"${fn_grib2_subset}"
