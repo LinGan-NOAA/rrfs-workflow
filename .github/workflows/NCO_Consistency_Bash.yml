@@ -1,28 +1,39 @@
-# Workflow display name shown in GitHub Actions UI and matched by Reporter.
+# Workflow display name shown in GitHub Actions UI.
 name: NCO_Consistency_Bash
 
-# Define supported triggers for direct runs and centralized workflow_call.
+# Define triggers for branch pushes, fork-safe PRs, reusable calls, and manual runs.
 on:
-  # Run on pushes to repository branches.
+  # Run automatically on branch pushes.
   push:
-  # Run on pull requests (including external forks) with read-only permissions.
+  # Run on internal and external fork pull requests in read-only mode.
   pull_request:
-  # Allow consumer repos (e.g., GFS) to invoke this central workflow safely.
+  # Allow consumer repositories (e.g., GFS) to invoke this central workflow.
+  # Supported callers are on the same GitHub.com instance; cross-host and GHES
+  # consumers are out of scope. Caller jobs must grant both read permissions:
+  #
+  #   jobs:
+  #     nco-bash:
+  #       uses: NOAA-EMC/omd-ci-workflow/.github/workflows/NCO_Consistency_Bash.yml@<40-character-SHA>
+  #       permissions:
+  #         actions: read
+  #         contents: read
+  #
+  # Reusable workflows cannot elevate permissions beyond those granted by callers.
   workflow_call:
     inputs:
-      # Optional path to consumer repo Bash exclusion list file.
+      # Required repo-relative exclusion list; default path must exist in the caller repo.
       exclude_file:
-        description: "Relative path to Bash exclusion list file."
+        description: "Required repo-relative Bash exclusion list."
         required: false
         type: string
         default: ".github/workflows/exclude_file_list_Bash.lst"
-      # Optional ShellCheck source search path (-P) for consumer repos.
+      # Colon-separated ShellCheck -P source search path.
       source_path:
         description: "Colon-separated ShellCheck -P source search path."
         required: false
         type: string
         default: "SCRIPTDIR:ush:ush/bash_utils:dev/ush"
-      # Deterministic per-pillar downloadable artifact name override.
+      # Downloadable artifact name override to prevent multi-pillar collisions.
       artifact_name:
         description: "Downloadable artifact name (default: ci_artifact_bash)."
         required: false
@@ -34,228 +45,735 @@ on:
         required: false
         type: string
         default: ""
-  # Allow manual workflow dispatch from the GitHub Actions UI.
+      # Configurable job timeout headroom for large monorepo workspaces.
+      timeout_minutes:
+        description: "Job timeout in minutes for large consumer repositories."
+        required: false
+        type: number
+        default: 30
+  # Allow manual workflow execution from the GitHub Actions tab.
   workflow_dispatch:
 
-# Enforce least-privilege read-only permissions at the workflow top level.
+# Enforce least-privilege read-only GITHUB_TOKEN permissions across workflow.
 permissions:
+  actions: read
   contents: read
 
-# Define pinned tool versions, SHA-256 digests, and Node deprecation flags.
+# Cancel superseded pull_request runs while preserving branch push/dispatch runs.
+concurrency:
+  group: >-
+    nco-bash-${{ github.workflow }}-${{
+    github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Define pinned ShellCheck version, SHA-256 archive digest, and standalone pin.
 env:
-  # Pinned ShellCheck release version for deterministic static analysis.
   SHELLCHECK_VERSION: "0.10.0"
-  # Verified SHA-256 digest for shellcheck-v0.10.0.linux.x86_64.tar.xz.
   SHELLCHECK_SHA256: "6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87"
-  # Pinned reviewdog release version for local diagnostic rendering.
-  REVIEWDOG_VERSION: "0.20.2"
-  # Verified SHA-256 digest for reviewdog_0.20.2_Linux_x86_64.tar.gz.
-  REVIEWDOG_SHA256: "25d0a8a0e64e50d84503332f498d2ab54979145ac97d5457e6b1dde79212e4ff"
-  # Suppress Node.js runtime deprecation stderr warnings on runners.
+  SHELLCHECK_BATCH_SIZE: "200"
+  # Optional owner-maintained 40-char SHA only for standalone non-workflow_call clones.
+  PINNED_OMD_CI_SHA: ""
   NODE_OPTIONS: "--no-deprecation"
 
 jobs:
-  # Single sandboxed analyzer job for Bash static checks and centralized log.
+  # Single unprivileged read-only Bash consistency analyzer job.
   bash-consistency-ci:
-    # Execute on standard ephemeral GitHub-hosted Ubuntu runners.
     runs-on: ubuntu-latest
-    # Restrict job token strictly to read-only repository contents.
+    # Fixed PR approval environment (not caller-overridable); unset on push/dispatch.
+    environment: ${{ github.event_name == 'pull_request' && 'pr-ci-approval' || '' }}
     permissions:
+      actions: read
       contents: read
-    # Prevent hung runs from consuming runner minutes indefinitely.
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.timeout_minutes || 30 }}
     steps:
-      # Check out caller repository with submodules disabled (SHA-pinned v7.0.0).
+      # Fail closed on PRs if pr-ci-approval lacks required_reviewers protection.
+      - name: Verify pr-ci-approval environment protection (PR only)
+        if: ${{ github.event_name == 'pull_request' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_FULL: ${{ github.repository }}
+        run: |
+          # Keep API parse failures distinct from a missing reviewer protection rule.
+          set -euo pipefail
+          endpoint="repos/${REPO_FULL}/environments/pr-ci-approval"
+          resp_file="${RUNNER_TEMP:-/tmp}/.env_api_resp.json"
+          err_file="${RUNNER_TEMP:-/tmp}/.env_api_err.txt"
+          parse_out="${RUNNER_TEMP:-/tmp}/.env_api_parse.txt"
+          parse_err="${RUNNER_TEMP:-/tmp}/.env_api_parse_err.txt"
+
+          compact_diag() {
+            local LC_ALL=C value="$1"
+            value="${value//$'\r'/ }"
+            value="${value//$'\n'/ }"
+            value="${value//$'\t'/ }"
+            value="${value//[[:cntrl:]]/?}"
+            printf '%s' "${value:0:1000}"
+          }
+          emit_error() {
+            local message="$1"
+            local LC_ALL=C log_message="${message}"
+            log_message="${log_message//$'\r'/ }"
+            log_message="${log_message//$'\n'/ }"
+            log_message="${log_message//$'\t'/ }"
+            log_message="${log_message//[[:cntrl:]]/?}"
+            printf 'ERROR: %s\n' "${log_message:0:1200}" >&2
+            message="${message//%/%25}"
+            message="${message//$'\r'/%0D}"
+            message="${message//$'\n'/%0A}"
+            message="${message//:/%3A}"
+            message="${message//,/%2C}"
+            printf '::error::%s\n' "${message}"
+          }
+
+          : > "${resp_file}"
+          : > "${err_file}"
+
+          if ! gh api "${endpoint}" > "${resp_file}" 2> "${err_file}"; then
+            api_diag="$(compact_diag "$(<"${err_file}")")"
+            rm -f "${resp_file}" "${err_file}" "${parse_out}" "${parse_err}"
+            emit_error "Failed querying ${endpoint}: ${api_diag:-gh api returned no diagnostic}. Ensure 'pr-ci-approval' exists and caller grants actions: read."
+            exit 1
+          fi
+
+          if ! jq -r '
+            if type != "object" then
+              error("expected top-level JSON object")
+            elif (.protection_rules | type) != "array" then
+              error("missing or non-array .protection_rules")
+            elif any(.protection_rules[]; type != "object" or (.type | type) != "string") then
+              error(".protection_rules contains an invalid rule")
+            else
+              ([.protection_rules[].type] | index("required_reviewers") != null)
+            end
+          ' "${resp_file}" > "${parse_out}" 2> "${parse_err}"; then
+            parse_diag="$(compact_diag "$(<"${parse_err}")")"
+            rm -f "${resp_file}" "${err_file}" "${parse_out}" "${parse_err}"
+            emit_error "Could not parse environment API response from ${endpoint}: ${parse_diag:-jq failed without a diagnostic}."
+            exit 1
+          fi
+          has_reviewers="$(<"${parse_out}")"
+          rm -f "${resp_file}" "${err_file}" "${parse_out}" "${parse_err}"
+          if [[ "${has_reviewers}" != "true" && "${has_reviewers}" != "false" ]]; then
+            emit_error "Unexpected parsed value for required reviewers at ${endpoint}: '${has_reviewers}'."
+            exit 1
+          fi
+          if [[ "${has_reviewers}" != "true" ]]; then
+            emit_error "Environment 'pr-ci-approval' in ${REPO_FULL} exists but does not have 'Required reviewers' enabled."
+            exit 1
+          fi
+
+      # Shallow credentialless checkout of caller repository without submodules.
       - name: Checkout repository
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Never clone external submodules during static shell linting.
+          fetch-depth: 1
           submodules: false
-          # This workflow only reads repository contents; it does not need Git credentials.
           persist-credentials: false
 
-      # Restore cached binaries read-only on PRs to prevent cache poisoning.
-      - name: Restore cached tools (PR read-only)
-        id: cache-tools-pr
+      # Fetch base-branch exclusion list into RUNNER_TEMP via git (avoids checkout path error).
+      - name: Fetch trusted base exclusion policy (PR only)
+        if: ${{ github.event_name == 'pull_request' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO_FULL: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EXCLUDE_FILE_REL: ${{ inputs.exclude_file || '.github/workflows/exclude_file_list_Bash.lst' }}
+        run: |
+          # Sparse-fetch base SHA directly into RUNNER_TEMP without persisting credentials.
+          set -euo pipefail
+          if [[ ! "${BASE_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Invalid pull_request.base.sha: '${BASE_SHA}'"
+            exit 1
+          fi
+          tb_dir="${RUNNER_TEMP:-/tmp}/trusted_base"
+          rm -rf "${tb_dir}"
+          mkdir -p "${tb_dir}"
+
+          excl_rel="${EXCLUDE_FILE_REL#./}"
+          excl_rel="${excl_rel%/}"
+          if [[ -z "${excl_rel}" || "${excl_rel}" == "." || "${excl_rel}" == /* || \
+                "${excl_rel}" == *\\* || "${excl_rel}" == ".." || \
+                "${excl_rel}" == "../"* || "${excl_rel}" == *"/.." || \
+                "${excl_rel}" == *"/../"* || "${excl_rel}" == ".git"* || \
+                "${excl_rel}" == *"/.git"* ]]; then
+            echo "::error::Unsafe exclude_file path: '${EXCLUDE_FILE_REL}'"
+            exit 1
+          fi
+
+          auth_b64="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w 0)"
+          repo_url="${SERVER_URL%/}/${REPO_FULL}.git"
+          GIT_TERMINAL_PROMPT=0 git -C "${tb_dir}" init -q
+          GIT_TERMINAL_PROMPT=0 git -C "${tb_dir}" \
+            -c "http.extraHeader=Authorization: basic ${auth_b64}" \
+            -c protocol.version=2 \
+            fetch --no-tags --depth=1 --filter=blob:none "${repo_url}" "${BASE_SHA}"
+
+          fetched_base="$(git -C "${tb_dir}" rev-parse FETCH_HEAD)"
+          if [[ "${fetched_base,,}" != "${BASE_SHA,,}" ]]; then
+            echo "::error::Fetched base SHA (${fetched_base}) != expected (${BASE_SHA})."
+            exit 1
+          fi
+
+          # Extract customer's base-branch exclusion list if present on base branch.
+          if git -C "${tb_dir}" cat-file -e "FETCH_HEAD:${excl_rel}" 2>/dev/null; then
+            git -C "${tb_dir}" checkout -q FETCH_HEAD -- "${excl_rel}"
+          fi
+          tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" ]] && \
+             git -C "${tb_dir}" cat-file -e "FETCH_HEAD:${tool_rel}" 2>/dev/null; then
+            git -C "${tb_dir}" checkout -q FETCH_HEAD -- "${tool_rel}"
+          fi
+          rm -rf "${tb_dir}/.git"
+
+      # Resolve called reusable-workflow SHA via job context or unsuppressed run API.
+      - name: Resolve and allowlist omd-ci-workflow helper commit
+        id: resolve-helper
+        if: ${{ github.repository != 'NOAA-EMC/omd-ci-workflow' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CALLER_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          JOB_WF_REPO: ${{ job.workflow_repository }}
+          JOB_WF_PATH: ${{ job.workflow_file_path }}
+          JOB_WF_REF: ${{ job.workflow_ref }}
+          JOB_WF_SHA: ${{ job.workflow_sha }}
+          OWNER_PIN: ${{ env.PINNED_OMD_CI_SHA }}
+        run: |
+          # Resolve called omd-ci-workflow SHA with full API error diagnostics.
+          set -euo pipefail
+          omd_repo="NOAA-EMC/omd-ci-workflow"
+          omd_path=".github/workflows/NCO_Consistency_Bash.yml"
+          omd_wf="${omd_repo}/${omd_path}@"
+          helper_sha=""
+          resolved_via=""
+
+          compact_diag() {
+            local LC_ALL=C value="$1"
+            value="${value//$'\r'/ }"
+            value="${value//$'\n'/ }"
+            value="${value//$'\t'/ }"
+            value="${value//[[:cntrl:]]/?}"
+            printf '%s' "${value:0:1000}"
+          }
+          emit_error() {
+            local message="$1"
+            local LC_ALL=C log_message="${message}"
+            log_message="${log_message//$'\r'/ }"
+            log_message="${log_message//$'\n'/ }"
+            log_message="${log_message//$'\t'/ }"
+            log_message="${log_message//[[:cntrl:]]/?}"
+            printf 'ERROR: %s\n' "${log_message:0:1200}" >&2
+            message="${message//%/%25}"
+            message="${message//$'\r'/%0D}"
+            message="${message//$'\n'/%0A}"
+            message="${message//:/%3A}"
+            message="${message//,/%2C}"
+            printf '::error::%s\n' "${message}"
+          }
+
+          # Helper that queries GitHub REST API and exposes exact errors on failure.
+          gh_api_get() {
+            local ep="$1" out_f="$2" err_f="$3"
+            : > "${out_f}"
+            : > "${err_f}"
+            gh api "${ep}" > "${out_f}" 2> "${err_f}"
+          }
+
+          # Tier 1: Native GitHub.com job.workflow_* context for called reusable workflow.
+          if [[ -n "${JOB_WF_REPO}" || -n "${JOB_WF_SHA}" ]]; then
+            echo "INFO: job.workflow_repository=${JOB_WF_REPO} | path=${JOB_WF_PATH}"
+            if [[ "${JOB_WF_REPO}" == "${omd_repo}" && -n "${JOB_WF_SHA}" ]]; then
+              if [[ "${JOB_WF_REF}" != "${omd_wf}${JOB_WF_SHA}" ]]; then
+                echo "::error::Caller must pin ${omd_wf}<40-char-SHA> (got ${JOB_WF_REF})."
+                exit 1
+              fi
+              helper_sha="${JOB_WF_SHA}"
+              resolved_via="job.workflow_sha"
+            fi
+          fi
+
+          # Tier 2: Fallback to Actions Run-Attempt API when job.workflow_* is empty.
+          if [[ -z "${helper_sha}" && -n "${RUN_ID}" ]]; then
+            run_ep="repos/${CALLER_REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT:-1}"
+            r_json="${RUNNER_TEMP:-/tmp}/.run_attempt.json"
+            r_err="${RUNNER_TEMP:-/tmp}/.run_attempt.err"
+            r_parse_out="${RUNNER_TEMP:-/tmp}/.run_attempt_parse.txt"
+            r_parse_err="${RUNNER_TEMP:-/tmp}/.run_attempt_parse.err"
+            if gh_api_get "${run_ep}" "${r_json}" "${r_err}"; then
+              if ! jq -r --arg expected_path "${omd_path}" \
+                --arg expected_repo "${omd_repo}" \
+                --arg expected_ref_prefix "${omd_wf}" '
+                  if type != "object" then
+                    error("expected top-level JSON object")
+                  elif (has("referenced_workflows") | not) then
+                    error("missing .referenced_workflows")
+                  elif .referenced_workflows == null then
+                    empty
+                  elif (.referenced_workflows | type) != "array" then
+                    error("non-array .referenced_workflows")
+                  elif any(.referenced_workflows[];
+                    type != "object"
+                    or (.path | type) != "string"
+                    or (.sha | type) != "string"
+                    or (has("ref") and .ref != null and (.ref | type) != "string")) then
+                    error(".referenced_workflows contains an invalid entry")
+                  else
+                    [.referenced_workflows[]
+                     | select((.path // "") == $expected_path
+                              or (.path // "") == ($expected_repo + "/" + $expected_path)
+                              or ((.path // "") | endswith("/" + $expected_path)))
+                     | select((.ref // "") | startswith($expected_ref_prefix))][0]
+                    | if . == null then empty else "\(.sha // "")|\(.ref // "")" end
+                  end
+                ' "${r_json}" > "${r_parse_out}" 2> "${r_parse_err}"; then
+                parse_diag="$(compact_diag "$(<"${r_parse_err}")")"
+                rm -f "${r_json}" "${r_err}" "${r_parse_out}" "${r_parse_err}"
+                emit_error "Could not parse Actions run-attempt response from ${run_ep}: ${parse_diag:-jq failed without a diagnostic}."
+                exit 1
+              fi
+              ref_entry="$(<"${r_parse_out}")"
+              rm -f "${r_parse_out}" "${r_parse_err}"
+              if [[ -n "${ref_entry}" ]]; then
+                ref_sha="${ref_entry%%|*}"
+                ref_ref="${ref_entry#*|}"
+                if [[ ! "${ref_sha}" =~ ^[0-9a-fA-F]{40}$ || \
+                      "${ref_ref}" != "${omd_wf}${ref_sha}" ]]; then
+                  rm -f "${r_json}" "${r_err}"
+                  emit_error "Caller must pin ${omd_wf}<40-char-SHA> (got ${ref_ref})."
+                  exit 1
+                fi
+                helper_sha="${ref_sha}"
+                resolved_via="referenced_workflows_api"
+              else
+                echo "::warning::Tier 2 API ${run_ep} succeeded but had no ${omd_wf} entry."
+              fi
+            else
+              r_diag="$(compact_diag "$(<"${r_err}")")"
+              printf '::warning::Tier 2 API %s failed: %s. Ensure caller grants actions: read; cross-host/GHES callers are unsupported.\n' \
+                "${run_ep}" "${r_diag:-gh api returned no diagnostic}"
+            fi
+            rm -f "${r_json}" "${r_err}" "${r_parse_out}" "${r_parse_err}"
+          fi
+
+          # Tier 3: Owner-maintained pin for standalone cloned workflow copies.
+          if [[ -z "${helper_sha}" && -n "${OWNER_PIN}" ]]; then
+            helper_sha="${OWNER_PIN}"
+            resolved_via="PINNED_OMD_CI_SHA"
+          fi
+
+          if [[ ! "${helper_sha}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Unable to resolve a 40-char commit SHA for ${omd_repo}." \
+              "Invoke via ${omd_wf}<40-char-SHA> (or set PINNED_OMD_CI_SHA if cloned)."
+            exit 1
+          fi
+
+          # Allowlist check: helper_sha must be merged into omd-ci-workflow default branch.
+          repo_json="${RUNNER_TEMP:-/tmp}/.omd_repo.json"
+          repo_err="${RUNNER_TEMP:-/tmp}/.omd_repo.err"
+          repo_parse_out="${RUNNER_TEMP:-/tmp}/.omd_repo_parse.txt"
+          repo_parse_err="${RUNNER_TEMP:-/tmp}/.omd_repo_parse.err"
+          if ! gh_api_get "repos/${omd_repo}" "${repo_json}" "${repo_err}"; then
+            diag="$(compact_diag "$(<"${repo_err}")")"
+            rm -f "${repo_json}" "${repo_err}" "${repo_parse_out}" "${repo_parse_err}"
+            emit_error "Failed querying repos/${omd_repo}: ${diag:-gh api returned no diagnostic}."
+            exit 1
+          fi
+          if ! jq -r '
+            if type != "object" then
+              error("expected top-level JSON object")
+            elif (.default_branch | type) != "string" then
+              error("missing or non-string .default_branch")
+            else
+              .default_branch
+            end
+          ' "${repo_json}" > "${repo_parse_out}" 2> "${repo_parse_err}"; then
+            parse_diag="$(compact_diag "$(<"${repo_parse_err}")")"
+            rm -f "${repo_json}" "${repo_err}" "${repo_parse_out}" "${repo_parse_err}"
+            emit_error "Could not parse repository API response from repos/${omd_repo}: ${parse_diag:-jq failed without a diagnostic}."
+            exit 1
+          fi
+          def_branch="$(<"${repo_parse_out}")"
+          rm -f "${repo_json}" "${repo_err}" "${repo_parse_out}" "${repo_parse_err}"
+          if [[ -z "${def_branch}" ]]; then
+            emit_error "Repository API response contained an empty default_branch for ${omd_repo}."
+            exit 1
+          fi
+
+          cmp_ep="repos/${omd_repo}/compare/${def_branch}...${helper_sha}"
+          cmp_json="${RUNNER_TEMP:-/tmp}/.omd_cmp.json"
+          cmp_err="${RUNNER_TEMP:-/tmp}/.omd_cmp.err"
+          cmp_parse_out="${RUNNER_TEMP:-/tmp}/.omd_cmp_parse.txt"
+          cmp_parse_err="${RUNNER_TEMP:-/tmp}/.omd_cmp_parse.err"
+          if ! gh_api_get "${cmp_ep}" "${cmp_json}" "${cmp_err}"; then
+            diag="$(compact_diag "$(<"${cmp_err}")")"
+            rm -f "${cmp_json}" "${cmp_err}" "${cmp_parse_out}" "${cmp_parse_err}"
+            emit_error "Failed querying ${cmp_ep}: ${diag:-gh api returned no diagnostic}."
+            exit 1
+          fi
+          if ! jq -r '
+            if type != "object" then
+              error("expected top-level JSON object")
+            elif (.status | type) != "string" then
+              error("missing or non-string .status")
+            else
+              .status
+            end
+          ' "${cmp_json}" > "${cmp_parse_out}" 2> "${cmp_parse_err}"; then
+            parse_diag="$(compact_diag "$(<"${cmp_parse_err}")")"
+            rm -f "${cmp_json}" "${cmp_err}" "${cmp_parse_out}" "${cmp_parse_err}"
+            emit_error "Could not parse comparison API response from ${cmp_ep}: ${parse_diag:-jq failed without a diagnostic}."
+            exit 1
+          fi
+          cmp_status="$(<"${cmp_parse_out}")"
+          rm -f "${cmp_json}" "${cmp_err}" "${cmp_parse_out}" "${cmp_parse_err}"
+          if [[ "${cmp_status}" != "identical" && "${cmp_status}" != "behind" ]]; then
+            echo "::error::Helper SHA ${helper_sha} is not merged into" \
+              "${omd_repo}:${def_branch} (compare status=${cmp_status})."
+            exit 1
+          fi
+
+          echo "INFO: Verified ${omd_repo}@${helper_sha} via ${resolved_via} (${cmp_status})."
+          printf 'helper_sha=%s\n' "${helper_sha}" >> "${GITHUB_OUTPUT}"
+
+      # Fetch allowlisted helper script into RUNNER_TEMP via anonymous HTTPS git.
+      - name: Fetch allowlisted omd-ci-workflow summary tool
+        if: ${{ github.repository != 'NOAA-EMC/omd-ci-workflow' }}
+        shell: bash
+        env:
+          SERVER_URL: ${{ github.server_url }}
+          HELPER_SHA: ${{ steps.resolve-helper.outputs.helper_sha }}
+        run: |
+          # Sparse-fetch verified helper SHA directly into RUNNER_TEMP/omd-ci-workflow.
+          set -euo pipefail
+          omd_dir="${RUNNER_TEMP:-/tmp}/omd-ci-workflow"
+          tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
+          rm -rf "${omd_dir}"
+          mkdir -p "${omd_dir}"
+
+          omd_url="${SERVER_URL%/}/NOAA-EMC/omd-ci-workflow.git"
+          GIT_TERMINAL_PROMPT=0 git -C "${omd_dir}" init -q
+          GIT_TERMINAL_PROMPT=0 git -C "${omd_dir}" -c protocol.version=2 \
+            fetch --no-tags --depth=1 --filter=blob:none "${omd_url}" "${HELPER_SHA}"
+
+          fetched_sha="$(git -C "${omd_dir}" rev-parse FETCH_HEAD)"
+          if [[ "${fetched_sha,,}" != "${HELPER_SHA,,}" ]]; then
+            echo "::error::Fetched helper SHA (${fetched_sha}) != expected (${HELPER_SHA})."
+            exit 1
+          fi
+          git -C "${omd_dir}" checkout -q FETCH_HEAD -- "${tool_rel}"
+          rm -rf "${omd_dir}/.git"
+
+          if [[ ! -s "${omd_dir}/${tool_rel}" ]]; then
+            echo "::error::Helper script missing after fetch: ${omd_dir}/${tool_rel}"
+            exit 1
+          fi
+
+      # Restore cached ShellCheck binary read-only on PRs to prevent cache poisoning.
+      - name: Restore cached ShellCheck binary (PR read-only)
         if: ${{ github.event_name == 'pull_request' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          # Cache directory holding pinned shellcheck and reviewdog binaries.
-          path: ~/.local/bin
-          # Key cache strictly by OS, tool versions, and verified SHA-256 hashes.
+          path: ~/.cache/nco-bash-tools
           key: >-
-            ${{ runner.os }}-nco-bash-tools-sc-${{ env.SHELLCHECK_VERSION }}-
-            ${{ env.SHELLCHECK_SHA256 }}-rd-${{ env.REVIEWDOG_VERSION }}-
-            ${{ env.REVIEWDOG_SHA256 }}
+            ${{ runner.os }}-nco-shellcheck-bin-${{ env.SHELLCHECK_VERSION }}-
+            ${{ env.SHELLCHECK_SHA256 }}
 
-      # Restore and save cached binaries on trusted non-PR runs (push/dispatch).
-      - name: Cache tools (non-PR read-write)
-        id: cache-tools-rw
+      # Restore and save verified ShellCheck binary on trusted non-PR runs.
+      - name: Cache ShellCheck binary (non-PR read-write)
         if: ${{ github.event_name != 'pull_request' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          # Cache directory holding pinned shellcheck and reviewdog binaries.
-          path: ~/.local/bin
-          # Key cache strictly by OS, tool versions, and verified SHA-256 hashes.
+          path: ~/.cache/nco-bash-tools
           key: >-
-            ${{ runner.os }}-nco-bash-tools-sc-${{ env.SHELLCHECK_VERSION }}-
-            ${{ env.SHELLCHECK_SHA256 }}-rd-${{ env.REVIEWDOG_VERSION }}-
-            ${{ env.REVIEWDOG_SHA256 }}
+            ${{ runner.os }}-nco-shellcheck-bin-${{ env.SHELLCHECK_VERSION }}-
+            ${{ env.SHELLCHECK_SHA256 }}
 
-      # Install pinned ShellCheck and reviewdog with strict SHA-256 verification.
-      - name: Ensure verified ShellCheck and reviewdog binaries
+      # Verify cached ShellCheck binary hash or download and verify release archive.
+      - name: Ensure verified ShellCheck binary
         shell: bash
         run: |
-          # Enable strict error propagation and undefined-variable checks.
+          # Enable strict error propagation for binary verification.
           set -euo pipefail
-          # Target local binary installation directory.
+          cache_dir="${HOME}/.cache/nco-bash-tools"
           bin_dir="${HOME}/.local/bin"
-          # Guard against regular file or broken symlink at ~/.local/bin.
-          if [[ -e "${bin_dir}" || -L "${bin_dir}" ]] && [[ ! -d "${bin_dir}" ]]; then
-            rm -f "${bin_dir}"
-          fi
-          # Create binary directory safely if it does not yet exist.
-          if [[ ! -d "${bin_dir}" ]]; then
-            mkdir -p "${bin_dir}"
-          fi
-          # Resolve temporary working directory for archive verification.
-          dl_dir="${RUNNER_TEMP:-/tmp}/nco-bash-tool-dl"
-          # Guard against file/symlink collisions at download directory.
-          if [[ -e "${dl_dir}" || -L "${dl_dir}" ]] && [[ ! -d "${dl_dir}" ]]; then
-            rm -f "${dl_dir}"
-          fi
-          # Create temporary download directory safely.
-          if [[ ! -d "${dl_dir}" ]]; then
-            mkdir -p "${dl_dir}"
-          fi
-          # Verify cached shellcheck binary or download and verify release archive.
-          sc_bin="${bin_dir}/shellcheck"
-          sc_stamp="${bin_dir}/.shellcheck.sha256"
-          if [[ ! -x "${sc_bin}" ]] || ! sha256sum --check --strict "${sc_stamp}" >/dev/null 2>&1; then
-            # Construct pinned GitHub release URL for ShellCheck.
+          extract_dir="${RUNNER_TEMP:-/tmp}/nco-sc-extract"
+          for d in "${cache_dir}" "${bin_dir}" "${extract_dir}"; do
+            if [[ -e "${d}" || -L "${d}" ]] && [[ ! -d "${d}" ]]; then
+              rm -f "${d}"
+            fi
+            mkdir -p "${d}"
+          done
+
+          cached_bin="${cache_dir}/shellcheck"
+          cached_stamp="${cache_dir}/.shellcheck.sha256"
+          if [[ ! -x "${cached_bin}" || ! -f "${cached_stamp}" ]] || \
+             ! (cd "${cache_dir}" && sha256sum --check --strict ".shellcheck.sha256" >/dev/null 2>&1); then
+            rm -f "${cached_bin}" "${cached_stamp}"
             sc_tar="shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
-            sc_url="https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/${sc_tar}"
-            # Download pinned archive with HTTPS and retry protection.
-            curl -fsSL --retry 3 "${sc_url}" -o "${dl_dir}/${sc_tar}"
-            # Enforce cryptographic SHA-256 digest check before extraction.
-            printf '%s  %s\n' "${SHELLCHECK_SHA256}" "${dl_dir}/${sc_tar}" | sha256sum --check --strict
-            # Extract binary cleanly into temporary directory and install.
-            tar -xJf "${dl_dir}/${sc_tar}" -C "${dl_dir}"
-            install -m 0755 "${dl_dir}/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" "${sc_bin}"
-            # Record installed binary SHA-256 digest for cache-restore checks.
-            sha256sum "${sc_bin}" > "${sc_stamp}"
+            sc_tar_path="${extract_dir}/${sc_tar}"
+            sc_url="https://github.com/koalaman/shellcheck/releases/download"
+            sc_url="${sc_url}/v${SHELLCHECK_VERSION}/${sc_tar}"
+            curl -fsSL --retry 3 "${sc_url}" -o "${sc_tar_path}"
+            printf '%s  %s\n' "${SHELLCHECK_SHA256}" "${sc_tar_path}" | sha256sum --check --strict
+            tar -xJf "${sc_tar_path}" -C "${extract_dir}"
+            install -m 0755 "${extract_dir}/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" "${cached_bin}"
+            (cd "${cache_dir}" && sha256sum "shellcheck" > ".shellcheck.sha256")
           fi
-          # Verify cached reviewdog binary or download and verify release archive.
-          rd_bin="${bin_dir}/reviewdog"
-          rd_stamp="${bin_dir}/.reviewdog.sha256"
-          if [[ ! -x "${rd_bin}" ]] || ! sha256sum --check --strict "${rd_stamp}" >/dev/null 2>&1; then
-            # Construct pinned GitHub release URL for reviewdog (no curl | sh).
-            rd_tar="reviewdog_${REVIEWDOG_VERSION}_Linux_x86_64.tar.gz"
-            rd_url="https://github.com/reviewdog/reviewdog/releases/download/v${REVIEWDOG_VERSION}/${rd_tar}"
-            # Download pinned archive with HTTPS and retry protection.
-            curl -fsSL --retry 3 "${rd_url}" -o "${dl_dir}/${rd_tar}"
-            # Enforce cryptographic SHA-256 digest check before extraction.
-            printf '%s  %s\n' "${REVIEWDOG_SHA256}" "${dl_dir}/${rd_tar}" | sha256sum --check --strict
-            # Extract reviewdog binary cleanly and install with 0755 perms.
-            tar -xzf "${dl_dir}/${rd_tar}" -C "${dl_dir}" reviewdog
-            install -m 0755 "${dl_dir}/reviewdog" "${rd_bin}"
-            # Record installed binary SHA-256 digest for cache-restore checks.
-            sha256sum "${rd_bin}" > "${rd_stamp}"
-          fi
-          # Clean up temporary download archives after installation.
-          rm -rf "${dl_dir}"
-          # Export ~/.local/bin onto GITHUB_PATH for downstream steps.
+
+          install -m 0755 "${cached_bin}" "${bin_dir}/shellcheck"
+          rm -rf "${extract_dir}"
           printf '%s\n' "${bin_dir}" >> "${GITHUB_PATH}"
 
-      # Run Bash discovery, symlink containment, NCO rules, ShellCheck, and log.
+      # Run input validation, stateless symlink/candidate streams, and batched ShellCheck.
       - name: Check Bash scripts and write centralized ci_artifact
         id: bash-check
         shell: bash
         env:
-          # Pass GitHub event name safely via env (never raw interpolation).
           EVENT_NAME: ${{ github.event_name }}
-          # Pass pull request number (empty on non-PR events).
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          # Pass pull request head commit SHA (empty on non-PR events).
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          # Pass maintainer-controlled PR labels as comma-delimited strings.
+          REPO_FULL: ${{ github.repository }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          # Pass commit message for trusted push-event CI_IGNORE checks only.
           COMMIT_MSG: ${{ github.event.head_commit.message }}
-          # Pass configurable exclusion file path from workflow_call or default.
-          EXCLUDE_FILE: ${{ inputs.exclude_file || '.github/workflows/exclude_file_list_Bash.lst' }}
-          # Pass configurable ShellCheck -P search path from workflow_call.
+          EXCLUDE_FILE_INPUT: ${{ inputs.exclude_file }}
           SOURCE_PATH: ${{ inputs.source_path || 'SCRIPTDIR:ush:ush/bash_utils:dev/ush' }}
         run: |
-          # Keep undefined-variable and pipeline errors strict; handle exit codes.
+          # Keep undefined-variable and pipeline checks strict while capturing tool codes.
           set -uo pipefail
-          # Resolve single centralized artifact staging directory (ci_artifact).
           out_dir="${RUNNER_TEMP:-/tmp}/ci_artifact"
-          # Guard against regular file or broken symlink at staging directory.
           if [[ -e "${out_dir}" || -L "${out_dir}" ]] && [[ ! -d "${out_dir}" ]]; then
             rm -f "${out_dir}"
           fi
-          # Create staging directory safely if absent.
-          if [[ ! -d "${out_dir}" ]]; then
-            mkdir -p "${out_dir}"
-          fi
-          # Initialize centralized log, kept skip files, and Checkstyle XMLs.
+          mkdir -p "${out_dir}"
+
+          # Initialize centralized log, skip audit files, and Checkstyle XML outputs.
           ci_log="${out_dir}/ci_artifact_bash.log"
           excl_log="${out_dir}/excluded_files_from_list.txt"
           skip_log="${out_dir}/inline_skipped_directives.txt"
           xml_out="${out_dir}/shellcheck.checkstyle.xml"
           nco_xml="${out_dir}/nco_conventions.checkstyle.xml"
           nco_xml_body="${RUNNER_TEMP:-/tmp}/.nco_conventions.body"
+          sc_xml_body="${RUNNER_TEMP:-/tmp}/.shellcheck.body"
           : > "${ci_log}"
           : > "${excl_log}"
           : > "${skip_log}"
           : > "${nco_xml_body}"
-          # Initialize empty valid Checkstyle XML so reporter always sees XML.
+          : > "${sc_xml_body}"
           printf '<?xml version="1.0" encoding="UTF-8"?><checkstyle version="4.3"></checkstyle>\n' > "${xml_out}"
-          # Write PR metadata files when running on a pull_request event.
-          if [[ "${EVENT_NAME}" == "pull_request" && -n "${PR_NUMBER}" ]]; then
-            printf '%s\n' "${PR_NUMBER}" > "${out_dir}/pr-number"
-            printf '%s\n' "${PR_HEAD_SHA}" > "${out_dir}/pr-head-sha"
-          fi
-          # Helper to write every log message to stdout and centralized ci_log.
-          log_msg() {
-            printf '%s\n' "$1" | tee -a "${ci_log}"
+          printf '<?xml version="1.0" encoding="UTF-8"?><checkstyle version="4.3"></checkstyle>\n' > "${nco_xml}"
+
+          # Check if string contains ASCII control bytes in C locale without forking.
+          has_cntrl() {
+            local LC_ALL=C s="$1"
+            [[ "${s}" == *[[:cntrl:]]* ]]
           }
-          # Emit trigger-context header as line 1 of ci_artifact_bash.log.
+
+          # Zero-fork logger stripping CR/LF/control bytes to prevent log injection.
+          log_msg() {
+            local LC_ALL=C s="$1"
+            s="${s//$'\r'/}"
+            s="${s//$'\n'/ }"
+            s="${s//$'\t'/ }"
+            s="${s//[[:cntrl:]]/?}"
+            printf '%s\n' "${s}"
+            printf '%s\n' "${s}" >> "${ci_log}"
+          }
+
+          # Zero-fork XML 1.0 attribute escaper via nameref (no subshell per field).
+          xml_escape() {
+            local -n out_ref="$1"
+            local LC_ALL=C s="$2"
+            s="${s//$'\r'/}"
+            s="${s//$'\n'/ }"
+            s="${s//$'\t'/ }"
+            s="${s//[[:cntrl:]]/?}"
+            s="${s//&/&amp;}"
+            s="${s//</&lt;}"
+            s="${s//>/&gt;}"
+            s="${s//\"/&quot;}"
+            s="${s//\'/&apos;}"
+            out_ref="${s}"
+          }
+
+          # Append structured Checkstyle v4.3 finding to nco_conventions body.
+          add_nco_finding() {
+            local ef="" el="" es="" er="" em=""
+            xml_escape ef "$1"
+            xml_escape el "$2"
+            xml_escape es "$3"
+            xml_escape er "$4"
+            xml_escape em "$5"
+            printf '  <file name="%s"><error line="%s" column="1" ' \
+              "${ef}" "${el}" >> "${nco_xml_body}"
+            printf 'severity="%s" message="%s" source="NCO.%s"/></file>\n' \
+              "${es}" "${em}" "${er}" >> "${nco_xml_body}"
+          }
+
+          # Assemble final nco_conventions.checkstyle.xml and remove temp body.
+          finalize_nco_xml() {
+            {
+              printf '<?xml version="1.0" encoding="UTF-8"?>\n'
+              printf '<checkstyle version="4.3">\n'
+              cat "${nco_xml_body}"
+              printf '</checkstyle>\n'
+            } > "${nco_xml}"
+            rm -f "${nco_xml_body}" "${sc_xml_body}"
+          }
+
+          # Validate relative path safety (rejects absolute, .., \, control, and .git).
+          is_safe_rel_path() {
+            local LC_ALL=C p="${1#./}"
+            p="${p%/}"
+            [[ -n "${p}" && "${p}" != "." && "${p}" != /* && "${p}" != *\\* ]] || return 1
+            [[ "${p}" != *[[:cntrl:]]* ]] || return 1
+            [[ "${p}" != ".." && "${p}" != "../"* && "${p}" != *"/.." && "${p}" != *"/../"* ]] || return 1
+            [[ "${p}" != ".git" && "${p}" != ".git/"* && "${p}" != *"/.git" && "${p}" != *"/.git/"* ]] || return 1
+            return 0
+          }
+
+          # Emit line-1 trigger audit header.
           wf_name="${GITHUB_WORKFLOW:-NCO_Consistency_Bash}"
           wf_sha="${GITHUB_SHA:-unknown}"
           log_msg "EVENT_CONTEXT: event=${EVENT_NAME} | workflow=${wf_name} | sha=${wf_sha}"
-          # Helper to XML-escape untrusted file paths and messages portably.
-          xml_escape() {
-            awk 'BEGIN {
-              s = ARGV[1];
-              gsub(/&/, "\\&amp;", s);
-              gsub(/</, "\\&lt;", s);
-              gsub(/>/, "\\&gt;", s);
-              gsub(/"/, "\\&quot;", s);
-              gsub(/\047/, "\\&apos;", s);
-              printf "%s", s;
-            }' "$1"
-          }
-          # Helper to append an NCO convention/security finding as Checkstyle XML.
-          add_nco_finding() {
-            local fpath="$1" lnum="$2" sev="$3" rule="$4" msg="$5"
-            printf '  <file name="%s"><error line="%s" column="1" ' \
-              "$(xml_escape "${fpath}")" "$(xml_escape "${lnum}")" >> "${nco_xml_body}"
-            printf 'severity="%s" message="%s" source="NCO.%s"/></file>\n' \
-              "$(xml_escape "${sev}")" "$(xml_escape "${msg}")" \
-              "$(xml_escape "${rule}")" >> "${nco_xml_body}"
-          }
-          # Resolve canonical workspace root for symlink containment checks.
-          ws_root="$(realpath -e "${GITHUB_WORKSPACE:-$(pwd)}")"
-          # Initialize global check enable flags (1 = enabled, 0 = skipped).
+
+          # Resolve canonical workspace root.
+          ws_root="$(realpath -e "${GITHUB_WORKSPACE:-$(pwd)}" 2>/dev/null || true)"
+          if [[ -z "${ws_root}" ]]; then
+            log_msg "FAIL (workspace_root): unable to resolve GITHUB_WORKSPACE"
+            add_nco_finding "." "1" "error" "workspace_root" "Unable to resolve GITHUB_WORKSPACE"
+            finalize_nco_xml
+            log_msg "SUMMARY: bash-check exiting with status 1"
+            exit 1
+          fi
+
+          # Fail closed if trusted Python summary helper tool is missing or unreadable.
+          tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" ]]; then
+            if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+              tool_py="${RUNNER_TEMP:-/tmp}/trusted_base/${tool_rel}"
+              if [[ ! -f "${tool_py}" && "${PR_HEAD_REPO}" == "NOAA-EMC/omd-ci-workflow" ]]; then
+                tool_py="${ws_root}/${tool_rel}"
+              fi
+            else
+              tool_py="${ws_root}/${tool_rel}"
+            fi
+          else
+            tool_py="${RUNNER_TEMP:-/tmp}/omd-ci-workflow/${tool_rel}"
+          fi
+          if [[ ! -f "${tool_py}" || ! -r "${tool_py}" ]]; then
+            log_msg "FAIL (missing_summary_tool): helper script not found at ${tool_py}"
+            add_nco_finding "${tool_rel}" "1" "error" "missing_summary_tool" \
+              "Required summary helper script is missing or unreadable"
+            finalize_nco_xml
+            log_msg "SUMMARY: bash-check exiting with status 1"
+            exit 1
+          fi
+
+          # Require the configured exclusion manifest, including the default path.
+          default_excl_rel=".github/workflows/exclude_file_list_Bash.lst"
+          excl_rel="${EXCLUDE_FILE_INPUT:-${default_excl_rel}}"
+          norm_excl_rel="${excl_rel#./}"
+          if ! is_safe_rel_path "${norm_excl_rel}"; then
+            log_msg "FAIL (invalid_exclude_path): unsafe exclude_file input (${excl_rel})"
+            add_nco_finding "${excl_rel}" "1" "error" "invalid_exclude_path" \
+              "Unsafe exclude_file path parameter"
+            finalize_nco_xml
+            log_msg "SUMMARY: bash-check exiting with status 1"
+            exit 1
+          fi
+
+          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+            policy_label="trusted_base"
+            policy_root="$(realpath -e "${RUNNER_TEMP:-/tmp}/trusted_base" 2>/dev/null || true)"
+          else
+            policy_label="workspace"
+            policy_root="${ws_root}"
+          fi
+          if [[ -z "${policy_root}" ]]; then
+            log_msg "FAIL (policy_root): unable to resolve ${policy_label} policy directory"
+            add_nco_finding "${norm_excl_rel}" "1" "error" "policy_root" \
+              "Unable to resolve ${policy_label} policy directory"
+            finalize_nco_xml
+            log_msg "SUMMARY: bash-check exiting with status 1"
+            exit 1
+          fi
+
+          cand_excl="${policy_root}/${norm_excl_rel}"
+          real_excl=""
+          if [[ -e "${cand_excl}" || -L "${cand_excl}" ]]; then
+            real_excl="$(realpath -e -- "${cand_excl}" 2>/dev/null || true)"
+            if [[ -z "${real_excl}" || "${real_excl}" != "${policy_root}/"* || \
+                  ! -f "${real_excl}" || ! -r "${real_excl}" ]]; then
+              log_msg "FAIL (invalid_exclude_file): unsafe or unreadable ${norm_excl_rel}"
+              add_nco_finding "${norm_excl_rel}" "1" "error" "invalid_exclude_file" \
+                "Exclusion file is unreadable, not a regular file, or escapes policy root"
+              finalize_nco_xml
+              log_msg "SUMMARY: bash-check exiting with status 1"
+              exit 1
+            fi
+            log_msg "POLICY_SOURCE: ${policy_label} (${norm_excl_rel})"
+          else
+            log_msg "FAIL (missing_exclude_file): required exclude_file not found (${norm_excl_rel})"
+            add_nco_finding "${norm_excl_rel}" "1" "error" "missing_exclude_file" \
+              "Required exclude_file was not found (${norm_excl_rel})"
+            finalize_nco_xml
+            log_msg "SUMMARY: bash-check exiting with status 1"
+            exit 1
+          fi
+
+          # Validate every colon-delimited ShellCheck -P source_path entry.
+          if [[ -z "${SOURCE_PATH}" || "${SOURCE_PATH}" == *"::"* || \
+                "${SOURCE_PATH}" == :* || "${SOURCE_PATH}" == *: ]]; then
+            log_msg "FAIL (invalid_source_path): malformed source_path (${SOURCE_PATH})"
+            add_nco_finding "source_path" "1" "error" "invalid_source_path" \
+              "Malformed ShellCheck source_path input"
+            finalize_nco_xml
+            log_msg "SUMMARY: bash-check exiting with status 1"
+            exit 1
+          fi
+          IFS=':' read -r -a sp_entries <<< "${SOURCE_PATH}"
+          for sp_item in "${sp_entries[@]}"; do
+            [[ "${sp_item}" == "SCRIPTDIR" ]] && continue
+            sp_target="$(realpath -m -- "${ws_root}/${sp_item#./}" 2>/dev/null || true)"
+            if ! is_safe_rel_path "${sp_item}" || [[ -z "${sp_target}" || "${sp_target}" != "${ws_root}/"* ]]; then
+              log_msg "FAIL (invalid_source_path): unsafe source_path segment (${sp_item})"
+              add_nco_finding "source_path" "1" "error" "invalid_source_path" \
+                "Unsafe ShellCheck source_path entry (${sp_item})"
+              finalize_nco_xml
+              log_msg "SUMMARY: bash-check exiting with status 1"
+              exit 1
+            fi
+          done
+
+          # Evaluate global check overrides (trusted branch directives vs PR labels).
           run_shellcheck=1
           run_shebang=1
           run_setx=1
           run_exitzero=1
-          # Enforce maintainer-gated CI_IGNORE: PRs use labels only, not PR text.
-          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
-            # Convert comma-separated maintainer PR labels to lines for matching.
+
+          if [[ "${EVENT_NAME}" == "push" || "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            ci_pfx='(^|[[:space:]#])(ci[-_]ignore|ci[-_]skip)[[:space:]]*[:=][[:space:]]*[^#]*'
+            if printf '%s\n' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}bash_shellcheck"; then
+              run_shellcheck=0
+              log_msg "GLOBAL_SKIP: bash_shellcheck | REASON: trusted commit directive"
+            fi
+            if printf '%s\n' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}shebang_script"; then
+              run_shebang=0
+              log_msg "GLOBAL_SKIP: shebang_script | REASON: trusted commit directive"
+            fi
+            if printf '%s\n' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}bash_setx"; then
+              run_setx=0
+              log_msg "GLOBAL_SKIP: bash_setx | REASON: trusted commit directive"
+            fi
+            if printf '%s\n' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}bash_exitzero"; then
+              run_exitzero=0
+              log_msg "GLOBAL_SKIP: bash_exitzero | REASON: trusted commit directive"
+            fi
+          else
             label_lines="$(printf '%s' "${PR_LABELS}" | tr ',' '\n')"
             if printf '%s\n' "${label_lines}" | grep -ixq -- "ci-override:bash_shellcheck"; then
               run_shellcheck=0
@@ -273,97 +791,206 @@ jobs:
               run_exitzero=0
               log_msg "GLOBAL_SKIP: bash_exitzero | REASON: maintainer label ci-override:bash_exitzero"
             fi
-          else
-            # On trusted push/dispatch events, honor commit-message CI_IGNORE.
-            if printf '%s\n' "${COMMIT_MSG}" | grep -iq -- "bash_shellcheck"; then
-              run_shellcheck=0
-              log_msg "GLOBAL_SKIP: bash_shellcheck | REASON: trusted commit message CI_IGNORE"
-            fi
-            if printf '%s\n' "${COMMIT_MSG}" | grep -iq -- "shebang_script"; then
-              run_shebang=0
-              log_msg "GLOBAL_SKIP: shebang_script | REASON: trusted commit message CI_IGNORE"
-            fi
-            if printf '%s\n' "${COMMIT_MSG}" | grep -iq -- "bash_setx"; then
-              run_setx=0
-              log_msg "GLOBAL_SKIP: bash_setx | REASON: trusted commit message CI_IGNORE"
-            fi
-            if printf '%s\n' "${COMMIT_MSG}" | grep -iq -- "bash_exitzero"; then
-              run_exitzero=0
-              log_msg "GLOBAL_SKIP: bash_exitzero | REASON: trusted commit message CI_IGNORE"
-            fi
           fi
-          # Load exclusion list into directory prune array and O(1) exact map.
+
+          failed=0
+
+          # Common VCS/virtualenv/cache directories pruned early across all scans.
+          base_prune_dirs=(
+            '.git' '.venv' 'venv' 'node_modules' '__pycache__'
+            '.pytest_cache' '.mypy_cache' '.tox'
+          )
+          sym_prune_args=( -type d \( -path './.git' )
+          for bd in "${base_prune_dirs[@]:1}"; do
+            sym_prune_args+=( -o -path "./${bd}" -o -path "*/${bd}" )
+          done
+          sym_prune_args+=( \) )
+
+          # Stateless workspace symlink scan (retains zero symlink paths in Bash memory).
+          sym_rc_file="${RUNNER_TEMP:-/tmp}/.nco_sym_rc"
+          printf '0\n' > "${sym_rc_file}"
+          while IFS= read -r -d '' sym_path; do
+            norm_sym="${sym_path#./}"
+            if has_cntrl "${norm_sym}"; then
+              log_msg "FAIL (security_filename): symlink contains control characters (${norm_sym})"
+              add_nco_finding "${norm_sym}" "1" "error" "security_filename" \
+                "Symlink filename contains forbidden control characters"
+              failed=1
+              continue
+            fi
+            sym_resolved="$(realpath -m -- "${sym_path}" 2>/dev/null || true)"
+            if [[ -z "${sym_resolved}" || \
+                  ( "${sym_resolved}" != "${ws_root}" && "${sym_resolved}" != "${ws_root}/"* ) ]]; then
+              log_msg "SKIPPED_FILE: ${norm_sym} | REASON: security_symlink_outside_workspace"
+              log_msg "FAIL (security_symlink): ${norm_sym} points outside workspace"
+              add_nco_finding "${norm_sym}" "1" "error" "security_symlink" \
+                "Symlink points outside workspace"
+              failed=1
+            fi
+          done < <(
+            find . "${sym_prune_args[@]}" -prune -o -type l -print0 || printf '%s\n' "$?" > "${sym_rc_file}"
+          )
+          find_sym_rc="$(<"${sym_rc_file}")"
+          rm -f "${sym_rc_file}"
+          if (( find_sym_rc != 0 )); then
+            log_msg "FAIL (find_symlinks): workspace symlink scan exited with ${find_sym_rc}"
+            add_nco_finding "." "1" "error" "find_symlinks" "Workspace symlink scan failed"
+            finalize_nco_xml
+            log_msg "SUMMARY: bash-check exiting with status 1"
+            exit 1
+          fi
+
+          # Load customer exclusion manifest (if present) into prune dirs and exact-file map.
           declare -a exclude_dirs=()
           declare -A exclude_file_map=()
-          if [[ -f "${EXCLUDE_FILE}" ]]; then
+          if [[ -n "${real_excl}" ]]; then
             while IFS= read -r raw_pat || [[ -n "${raw_pat}" ]]; do
-              # Strip carriage returns and surrounding whitespace.
               pat="${raw_pat%$'\r'}"
               pat="${pat#"${pat%%[![:space:]]*}"}"
               pat="${pat%"${pat##*[![:space:]]}"}"
-              # Skip blank lines and comment lines.
               [[ -z "${pat}" || "${pat}" == \#* ]] && continue
-              # Record active exclusion rule in excluded_files_from_list.txt and ci_log.
               printf '%s\n' "${pat}" >> "${excl_log}"
               log_msg "EXCLUDED_RULE: ${pat}"
-              # Normalize leading ./ prefix for uniform path matching.
               norm_pat="${pat#./}"
               if [[ "${norm_pat}" == *"/*" ]]; then
                 exclude_dirs+=("${norm_pat%"/*"}")
               elif [[ "${norm_pat}" == *"/" ]]; then
                 exclude_dirs+=("${norm_pat%"/"}")
-              elif [[ -d "${norm_pat}" ]]; then
+              elif [[ -d "${ws_root}/${norm_pat}" ]]; then
                 exclude_dirs+=("${norm_pat}")
               else
                 exclude_file_map["${norm_pat}"]="${pat}"
               fi
-            done < "${EXCLUDE_FILE}"
+            done < "${real_excl}"
           fi
-          # Build dynamic find -prune expression (never descend excluded dirs).
-          prune_args=( -path './.git' )
+
+          # Define NCO standard ShellCheck exclusion codes (39 codes) and batch runner.
+          SC_EXC="SC1090,SC1091,SC2001,SC2002,SC2012,SC2015,SC2016,SC2027,SC2034,"
+          SC_EXC+="SC2046,SC2053,SC2064,SC2068,SC2086,SC2115,SC2129,SC2145,SC2153,"
+          SC_EXC+="SC2154,SC2155,SC2162,SC2164,SC2181,SC2206,SC2207,SC2230,SC2236,"
+          SC_EXC+="SC2249,SC2250,SC2312,SC2116,SC2317,SC2321,SC2140,SC2003,SC2006,"
+          SC_EXC+="SC2103,SC2248,SC2059"
+
+          batch_limit="${SHELLCHECK_BATCH_SIZE:-200}"
+          declare -a sc_batch=()
+          sc_had_files=0
+          sc_any_fail=0
+
+          # Flush a bounded batch of scripts through ShellCheck to avoid ARG_MAX limits.
+          run_shellcheck_batch() {
+            (( ${#sc_batch[@]} > 0 )) || return 0
+            sc_had_files=1
+            local b_rc=0
+            local b_xml="${RUNNER_TEMP:-/tmp}/.sc_batch.xml"
+            local b_err="${RUNNER_TEMP:-/tmp}/.sc_batch.stderr"
+            : > "${b_xml}"
+            : > "${b_err}"
+            shellcheck --shell=bash --enable=all --exclude="${SC_EXC}" \
+              -P "${SOURCE_PATH}" -x -f checkstyle "${sc_batch[@]}" \
+              > "${b_xml}" 2> "${b_err}" || b_rc=$?
+            if [[ -s "${b_err}" ]]; then
+              log_msg "WARNING (tool_stderr): source=ShellCheck | $(tr '\n' ' ' < "${b_err}")"
+            fi
+            if [[ -s "${b_xml}" ]] && grep -q '<checkstyle' "${b_xml}" 2>/dev/null; then
+              awk '{
+                gsub(/<\?xml[^>]*\?>/, "");
+                gsub(/<checkstyle[^>]*>/, "");
+                gsub(/<\/checkstyle>/, "");
+                if ($0 !~ /^[[:space:]]*$/) print;
+              }' "${b_xml}" >> "${sc_xml_body}"
+            elif (( b_rc != 0 )); then
+              add_nco_finding "shellcheck" "1" "error" "bash_shellcheck_exec" \
+                "ShellCheck exited (${b_rc}) without valid Checkstyle XML output"
+            fi
+            rm -f "${b_xml}" "${b_err}"
+            if (( b_rc != 0 )); then
+              sc_any_fail="${b_rc}"
+              failed=1
+            fi
+            sc_batch=()
+          }
+
+          # Build directory-scoped find -prune arguments and sort candidates on disk.
+          prune_args=( "${sym_prune_args[@]:0:${#sym_prune_args[@]}-1}" )
           for d in "${exclude_dirs[@]}"; do
             prune_args+=( -o -path "./${d}" )
           done
-          # Discover candidate files WITHOUT -L to prevent blind symlink escape.
-          mapfile -d '' all_candidates < <(
-            find . \( "${prune_args[@]}" \) -prune -o \( -type f -o -type l \) \
-              -not -iname '*.lua' -not -iname '*.yml' -not -iname '*.yaml' \
-              -not -iname '*.j2' -not -iname '*.py' -not -iname '*.md' \
-              -print0 | sort -zu
-          )
-          # Prepare array of validated Bash scripts eligible for ShellCheck.
-          declare -a shellcheck_files=()
-          failed=0
-          # Evaluate every candidate file with symlink containment and single awk.
-          for file in "${all_candidates[@]}"; do
+          prune_args+=( \) )
+
+          cand_raw="${RUNNER_TEMP:-/tmp}/.nco_candidates.raw"
+          cand_sorted="${RUNNER_TEMP:-/tmp}/.nco_candidates.sorted"
+          find_cand_rc=0
+          find . "${prune_args[@]}" -prune -o \( -type f -o -type l \) \
+            -not -iname '*.lua' -not -iname '*.yml' -not -iname '*.yaml' \
+            -not -iname '*.j2' -not -iname '*.py' -not -iname '*.md' \
+            -not -iname '*.rst' -not -iname '*.txt' -not -iname '*.json' \
+            -not -iname '*.xml' -not -iname '*.f' -not -iname '*.f90' \
+            -not -iname '*.c' -not -iname '*.cc' -not -iname '*.cpp' \
+            -not -iname '*.h' -not -iname '*.hpp' -not -iname '*.cmake' \
+            -not -iname '*.o' -not -iname '*.a' -not -iname '*.so' \
+            -not -iname '*.mod' -not -iname '*.nc' -not -iname '*.grb*' \
+            -not -iname '*.bufr*' -not -iname '*.png' -not -iname '*.jpg' \
+            -not -iname '*.pdf' -not -iname '*.tar*' -not -iname '*.gz' \
+            -not -iname '*.xz' -not -iname '*.zip' \
+            -print0 > "${cand_raw}" || find_cand_rc=$?
+          if (( find_cand_rc != 0 )); then
+            rm -f "${cand_raw}" "${cand_sorted}"
+            log_msg "FAIL (find_candidates): candidate file discovery exited with ${find_cand_rc}"
+            add_nco_finding "." "1" "error" "find_candidates" "Candidate file discovery failed"
+            finalize_nco_xml
+            log_msg "SUMMARY: bash-check exiting with status 1"
+            exit 1
+          fi
+          LC_ALL=C sort -zu "${cand_raw}" > "${cand_sorted}"
+          sort_cand_rc=$?
+          rm -f "${cand_raw}"
+          if (( sort_cand_rc != 0 )); then
+            rm -f "${cand_sorted}"
+            log_msg "FAIL (sort_candidates): candidate path sorting exited with ${sort_cand_rc}"
+            add_nco_finding "." "1" "error" "sort_candidates" \
+              "Candidate path sorting failed (exit ${sort_cand_rc})"
+            finalize_nco_xml
+            log_msg "SUMMARY: bash-check exiting with status 1"
+            exit 1
+          fi
+          # Stream candidates from disk; memory scales only with .lst rules + 200-file sc_batch.
+          eligible_target_files=0
+          while IFS= read -r -d '' file; do
             norm_file="${file#./}"
-            # Enforce O(1) exact-file exclusion lookup before reading file.
+
+            # Skip symlinks already failed in Pass 1 using stateless realpath check.
+            if [[ -L "${file}" ]]; then
+              has_cntrl "${norm_file}" && continue
+              sym_chk="$(realpath -m -- "${file}" 2>/dev/null || true)"
+              if [[ -z "${sym_chk}" || \
+                    ( "${sym_chk}" != "${ws_root}" && "${sym_chk}" != "${ws_root}/"* ) ]]; then
+                continue
+              fi
+            elif has_cntrl "${norm_file}"; then
+              log_msg "FAIL (security_filename): path contains control characters (${norm_file})"
+              add_nco_finding "${norm_file}" "1" "error" "security_filename" \
+                "Filename contains forbidden control characters"
+              failed=1
+              continue
+            fi
+
             if [[ -n "${exclude_file_map[${norm_file}]+x}" ]]; then
               matched_rule="${exclude_file_map[${norm_file}]}"
               printf 'MATCHED_FILE: %s (pattern: %s)\n' "${norm_file}" "${matched_rule}" >> "${excl_log}"
               log_msg "SKIPPED_FILE: ${norm_file} | REASON: exclude_file_list (${matched_rule})"
               continue
             fi
-            # Enforce strict workspace symlink containment via realpath -e.
+
             if [[ -L "${file}" ]]; then
               real_target="$(realpath -e -- "${file}" 2>/dev/null || true)"
-              if [[ -z "${real_target}" || "${real_target}" != "${ws_root}/"* ]]; then
-                log_msg "SKIPPED_FILE: ${norm_file} | REASON: security_symlink_outside_workspace"
-                log_msg "FAIL (security_symlink): ${norm_file} points outside workspace"
-                add_nco_finding "${norm_file}" "1" "error" "security_symlink" \
-                  "Symlink points outside workspace"
-                failed=1
+              if [[ -z "${real_target}" ]]; then
+                log_msg "SKIPPED_FILE: ${norm_file} | REASON: broken_symlink_inside_workspace"
                 continue
               fi
-              # Skip symlinks that resolve to directories rather than files.
               [[ -f "${real_target}" ]] || continue
             fi
-            # Skip binary files safely using POSIX grep -I check.
-            if ! grep -Iq . "${file}" 2>/dev/null && [[ -s "${file}" ]]; then
-              log_msg "SKIPPED_FILE: ${norm_file} | REASON: binary_file"
-              continue
-            fi
-            # Determine if path matches NCO/GFS Bash naming patterns.
+
+            # Fast-path Bash pattern and bounded 256-byte line-1 shebang check.
             is_pattern_match=0
             case "${norm_file}" in
               jobs/*|scripts/*|dev/jobs/*|dev/scripts/*|*.sh|*.bash|*.SH|*.BASH)
@@ -371,14 +998,33 @@ jobs:
               */config.*|config.*|*/JG*|JG*|*.env)
                 is_pattern_match=1 ;;
             esac
-            # Single-pass awk extracts shebang, skips, set -x, and last code line.
-            # Use ASCII 0x1F (non-whitespace) delimiter so empty fields never shift.
+
+            first_line=""
+            LC_ALL=C IFS= read -r -n 256 first_line < "${file}" || true
+            first_line="${first_line%$'\r'}"
+            is_shebang_match=0
+            if [[ "${first_line}" =~ ^#!.*sh([[:space:]]|$) ]]; then
+              is_shebang_match=1
+            fi
+
+            if (( is_pattern_match == 0 && is_shebang_match == 0 )); then
+              continue
+            fi
+
+            # Reject binary files among matched Bash candidates.
+            if ! grep -Iq . "${file}" 2>/dev/null && [[ -s "${file}" ]]; then
+              log_msg "SKIPPED_FILE: ${norm_file} | REASON: binary_file"
+              continue
+            fi
+            eligible_target_files=$((eligible_target_files + 1))
+
+            # Extract inline skip directives, set -x, and trailing code line in one awk pass.
+            awk_rc=0
             awk_out="$(awk '
-              BEGIN { first=""; has_setx=0; last_code=""; last_line=1;
+              BEGIN { has_setx=0; last_code=""; last_line=1;
                       skip_all=0; skip_sc=0; skip_sb=0; skip_sx=0; skip_ez=0; }
               {
                 line = $0; sub(/\r$/, "", line);
-                if (NR == 1) { first = line; }
                 if (line ~ /^[[:space:]]*#[[:space:]]*(ci-ignore|ci-skip|shellcheck[[:space:]]+disable)[[:space:]:=]/) {
                   trimmed = line; sub(/^[[:space:]]+/, "", trimmed);
                   printf "SKIP_LINE\037%d\037%s\n", NR, trimmed;
@@ -397,12 +1043,18 @@ jobs:
                 if (clean !~ /^[[:space:]]*$/) { last_code = clean; last_line = NR; }
               }
               END {
-                printf "META\037%s\037%d\037%d\037%d\037%d\037%d\037%d\037%d\037%s\n",
-                  first, has_setx, skip_all, skip_sc, skip_sb, skip_sx, skip_ez, last_line, last_code;
+                printf "META\037%d\037%d\037%d\037%d\037%d\037%d\037%d\037%s\n",
+                  has_setx, skip_all, skip_sc, skip_sb, skip_sx, skip_ez, last_line, last_code;
               }
-            ' "${file}")"
-            # Parse single-pass awk output safely using non-whitespace 0x1F IFS.
-            first_line=""
+            ' "${file}")" || awk_rc=$?
+            if (( awk_rc != 0 )); then
+              log_msg "FAIL (awk_scan): failed reading ${norm_file} (exit ${awk_rc})"
+              add_nco_finding "${norm_file}" "1" "error" "awk_scan" \
+                "Failed scanning script metadata (awk exit ${awk_rc})"
+              failed=1
+              continue
+            fi
+
             has_setx=0
             skip_all=0
             skip_sc=0
@@ -412,52 +1064,44 @@ jobs:
             last_line=1
             last_code=""
             declare -a file_skip_lines=()
-            while IFS=$'\x1f' read -r tag col1 col2 col3 col4 col5 col6 col7 col8 col9; do
+            while IFS=$'\x1f' read -r tag col1 col2 col3 col4 col5 col6 col7 col8; do
               if [[ "${tag}" == "SKIP_LINE" ]]; then
                 file_skip_lines+=("${col1}:${col2}")
               elif [[ "${tag}" == "META" ]]; then
-                first_line="${col1}"
-                has_setx="${col2}"
-                skip_all="${col3}"
-                skip_sc="${col4}"
-                skip_sb="${col5}"
-                skip_sx="${col6}"
-                skip_ez="${col7}"
-                last_line="${col8}"
-                last_code="${col9}"
+                has_setx="${col1}"
+                skip_all="${col2}"
+                skip_sc="${col3}"
+                skip_sb="${col4}"
+                skip_sx="${col5}"
+                skip_ez="${col6}"
+                last_line="${col7}"
+                last_code="${col8}"
               fi
             done <<< "${awk_out}"
-            # Check if file qualifies via line-1 shell shebang (#!...sh).
-            is_shebang_match=0
-            if [[ "${first_line}" =~ ^#!.*sh([[:space:]]|$) ]]; then
-              is_shebang_match=1
-            fi
-            # Skip non-Bash files outside naming patterns without a sh shebang.
-            if (( is_pattern_match == 0 && is_shebang_match == 0 )); then
-              continue
-            fi
-            # Record every file:line inline skip in inline_skipped_directives.txt and ci_log.
+
             for sl in "${file_skip_lines[@]}"; do
               sl_num="${sl%%:*}"
               sl_txt="${sl#*:}"
               printf '%s:%s:%s\n' "${norm_file}" "${sl_num}" "${sl_txt}" >> "${skip_log}"
               log_msg "SKIPPED_LINE: ${norm_file}:${sl_num} | DIRECTIVE: ${sl_txt}"
             done
-            # Honor inline # ci-skip: all / # ci-ignore: all directive.
+
             if (( skip_all == 1 )); then
               log_msg "SKIPPED_FILE: ${norm_file} | REASON: inline_skip_all"
               continue
             fi
-            # Track active checks applied to this Bash script.
+
             active_checks=()
-            # Evaluate ShellCheck eligibility for this file.
             if (( run_shellcheck == 1 && skip_sc == 0 )); then
-              shellcheck_files+=("${file}")
+              sc_batch+=("${file}")
               active_checks+=("bash_shellcheck")
+              if (( ${#sc_batch[@]} >= batch_limit )); then
+                run_shellcheck_batch
+              fi
             else
               log_msg "SKIPPED_CHECK: ${norm_file} | CHECK: bash_shellcheck"
             fi
-            # Evaluate NCO shebang_script rule (must start with #!/bin/bash).
+
             if (( run_shebang == 1 && skip_sb == 0 )); then
               active_checks+=("shebang_script")
               trimmed_first="${first_line%"${first_line##*[![:space:]]}"}"
@@ -470,7 +1114,7 @@ jobs:
             else
               log_msg "SKIPPED_CHECK: ${norm_file} | CHECK: shebang_script"
             fi
-            # Evaluate NCO bash_setx rule (must enable set -x or -o xtrace).
+
             if (( run_setx == 1 && skip_sx == 0 )); then
               active_checks+=("bash_setx")
               if (( has_setx == 0 )); then
@@ -482,7 +1126,7 @@ jobs:
             else
               log_msg "SKIPPED_CHECK: ${norm_file} | CHECK: bash_setx"
             fi
-            # Evaluate NCO bash_exitzero rule (forbid trailing exit 0).
+
             if (( run_exitzero == 1 && skip_ez == 0 )); then
               active_checks+=("bash_exitzero")
               if [[ "${last_code}" =~ ^[[:space:]]*exit[[:space:]]+0([[:space:]]*|;.*)?$ ]]; then
@@ -494,148 +1138,150 @@ jobs:
             else
               log_msg "SKIPPED_CHECK: ${norm_file} | CHECK: bash_exitzero"
             fi
-            # Record exact checked file and list of checks applied.
+
             log_msg "CHECKED_FILE: ${norm_file} | CHECKS: ${active_checks[*]:-none}"
-          done
-          # Finalize nco_conventions.checkstyle.xml and clean up temp body file.
-          {
-            printf '<?xml version="1.0" encoding="UTF-8"?>\n'
-            printf '<checkstyle version="4.3">\n'
-            cat "${nco_xml_body}"
-            printf '</checkstyle>\n'
-          } > "${nco_xml}"
-          rm -f "${nco_xml_body}"
-          # Define NCO standard ShellCheck exclusion codes (30 codes).
-          SC_EXC="SC1090,SC1091,SC2001,SC2002,SC2012,SC2015,SC2016,SC2027,SC2034,"
-          SC_EXC+="SC2046,SC2053,SC2064,SC2068,SC2086,SC2115,SC2129,SC2145,SC2153,"
-          SC_EXC+="SC2154,SC2155,SC2162,SC2164,SC2181,SC2206,SC2207,SC2230,SC2236,"
-          SC_EXC+="SC2249,SC2250,SC2312,SC2116,SC2317,SC2321,SC2140,SC2003,SC2006,"
-          SC_EXC+="SC2103,SC2248,SC2059"
-          # Execute single-pass ShellCheck in Checkstyle XML format.
-          if (( ${#shellcheck_files[@]} > 0 )); then
-            sc_rc=0
-            sc_err_tmp="${RUNNER_TEMP:-/tmp}/.shellcheck.stderr"
-            : > "${sc_err_tmp}"
-            shellcheck --shell=bash --enable=all --exclude="${SC_EXC}" \
-              -P "${SOURCE_PATH}" -x -f checkstyle "${shellcheck_files[@]}" \
-              > "${xml_out}" 2> "${sc_err_tmp}" || sc_rc=$?
-            # Append any ShellCheck stderr directly to centralized ci_log.
-            if [[ -s "${sc_err_tmp}" ]]; then
-              log_msg "FAIL (bash_shellcheck_stderr): $(tr '\n' ' ' < "${sc_err_tmp}")"
-            fi
-            rm -f "${sc_err_tmp}"
-            # Always record explicit failure line in ci_log if sc_rc != 0.
-            if (( sc_rc != 0 )); then
-              log_msg "FAIL (bash_shellcheck): shellcheck exited with code ${sc_rc}"
-              failed=1
+          done < "${cand_sorted}"
+          rm -f "${cand_sorted}"
+          if (( eligible_target_files == 0 )); then
+            log_msg "NO_TARGETS: No eligible Bash target files remained after selection and exclusions; checks were skipped"
+          fi
+
+          # Flush remaining scripts in final ShellCheck batch and assemble XML.
+          run_shellcheck_batch
+          if (( sc_had_files == 1 )); then
+            {
+              printf '<?xml version="1.0" encoding="UTF-8"?>\n'
+              printf '<checkstyle version="4.3">\n'
+              cat "${sc_xml_body}"
+              printf '</checkstyle>\n'
+            } > "${xml_out}"
+            if (( sc_any_fail != 0 )); then
+              log_msg "FAIL (bash_shellcheck): shellcheck exited with code ${sc_any_fail}"
             fi
           fi
-          # Render ALL Checkstyle XML findings unfiltered into centralized ci_log.
-          for xml_f in "${xml_out}" "${nco_xml}"; do
-            if [[ -s "${xml_f}" ]]; then
-              rd_name="$(basename "${xml_f}" .checkstyle.xml)"
-              reviewdog -f=checkstyle -name="${rd_name}" -reporter=local \
-                -filter-mode=nofilter -fail-level=none < "${xml_f}" \
-                2>&1 | tee -a "${ci_log}" || true
-            fi
-          done
-          # Record final exit status in centralized ci_log before returning.
+
+          # Finalize NCO convention/execution Checkstyle XML and record exit summary.
+          finalize_nco_xml
           log_msg "SUMMARY: bash-check exiting with status ${failed}"
           exit "${failed}"
 
-      # Optionally mirror staged ci_artifact into a validated workspace folder.
+      # Optionally mirror regular ci_artifact files into a validated workspace subpath.
       - name: Mirror ci_artifact into workspace folder
         id: mirror-artifact
         if: ${{ always() && inputs.workspace_artifact_dir != '' }}
         shell: bash
         env:
-          # Pass caller-configured relative workspace folder safely via env.
           MIRROR_DIR: ${{ inputs.workspace_artifact_dir }}
         run: |
-          # Enable strict error propagation for security containment checks.
+          # Enable strict error propagation for workspace containment checks.
           set -euo pipefail
-          # Source staging directory remains ${RUNNER_TEMP}/ci_artifact.
           src_dir="${RUNNER_TEMP:-/tmp}/ci_artifact"
           ci_log="${src_dir}/ci_artifact_bash.log"
-          # Skip mirroring cleanly if no staged artifact directory exists.
           [[ -d "${src_dir}" ]] || exit 0
-          # Trim leading ./ and trailing / from configured relative path.
           rel_dir="${MIRROR_DIR#./}"
           rel_dir="${rel_dir%/}"
-          # Reject empty, absolute, backslash, parent-traversal, or .git paths.
-          if [[ -z "${rel_dir}" || "${rel_dir}" == /* || "${rel_dir}" == *\\* ]]; then
-            echo "Security error: workspace_artifact_dir must be a relative path."
+          if [[ -z "${rel_dir}" || "${rel_dir}" == "." || \
+                "${rel_dir}" == /* || "${rel_dir}" == *\\* ]]; then
+            echo "::error::workspace_artifact_dir must be a safe relative path."
             exit 1
           fi
-          if [[ "${rel_dir}" == ".." || "${rel_dir}" == *"../"* || "${rel_dir}" == *"/.." ]]; then
-            echo "Security error: workspace_artifact_dir cannot contain '..'."
+          if [[ "${rel_dir}" == ".." || "${rel_dir}" == "../"* || \
+                "${rel_dir}" == *"/.." || "${rel_dir}" == *"/../"* ]]; then
+            echo "::error::workspace_artifact_dir cannot contain '..'."
             exit 1
           fi
-          if [[ "${rel_dir}" == ".git" || "${rel_dir}" == ".git/"* || "${rel_dir}" == *"/.git"* ]]; then
-            echo "Security error: workspace_artifact_dir cannot target .git."
+          if [[ "${rel_dir}" == ".git" || "${rel_dir}" == ".git/"* || \
+                "${rel_dir}" == *"/.git" || "${rel_dir}" == *"/.git/"* ]]; then
+            echo "::error::workspace_artifact_dir cannot target .git."
             exit 1
           fi
-          # Verify target path resolves strictly inside GITHUB_WORKSPACE.
           ws_root="$(realpath -e "${GITHUB_WORKSPACE:-$(pwd)}")"
           target_dir="$(realpath -m -- "${ws_root}/${rel_dir}")"
           if [[ "${target_dir}" != "${ws_root}/"* ]]; then
-            echo "Security error: workspace_artifact_dir escapes GITHUB_WORKSPACE."
+            echo "::error::workspace_artifact_dir escapes GITHUB_WORKSPACE."
             exit 1
           fi
-          # Guard against regular file or symlink collision at target_dir.
           if [[ -e "${target_dir}" || -L "${target_dir}" ]] && [[ ! -d "${target_dir}" ]]; then
             rm -f "${target_dir}"
           fi
-          # Create target directory safely inside workspace.
-          if [[ ! -d "${target_dir}" ]]; then
-            mkdir -p "${target_dir}"
-          fi
-          # Re-verify canonical path after creation to block symlink traversal.
+          mkdir -p "${target_dir}"
           real_target="$(realpath -e -- "${target_dir}")"
           if [[ "${real_target}" != "${ws_root}/"* ]]; then
-            echo "Security error: resolved mirror directory escapes workspace."
+            echo "::error::resolved mirror directory escapes workspace."
             exit 1
           fi
-          # Record mirror location in ci_artifact_bash.log before copying.
           if [[ -f "${ci_log}" ]]; then
-            printf 'MIRRORED_ARTIFACT: %s\n' "${rel_dir}" | tee -a "${ci_log}"
+            printf 'MIRRORED_ARTIFACT: %s\n' "${rel_dir}"
+            printf 'MIRRORED_ARTIFACT: %s\n' "${rel_dir}" >> "${ci_log}"
           fi
-          # Copy only regular files from ${RUNNER_TEMP}/ci_artifact to workspace.
-          find "${src_dir}" -maxdepth 1 -type f -exec cp -f -t "${real_target}" -- {} +
+          find "${src_dir}" -maxdepth 1 -type f -exec cp -f -- {} "${real_target}/" \;
 
-      # Display ci_artifact_bash.log directly on the GitHub Actions run page.
+      # Render sanitized GitHub Step Summary and fail closed if tool or log is missing.
       - name: Write GitHub Step Summary
         if: ${{ always() }}
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO_FULL: ${{ github.repository }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          # Enable strict error checking for summary emission.
+          # Enable strict error checking so missing helper tools fail the job.
           set -euo pipefail
-          # Locate centralized log file inside ci_artifact staging directory.
-          ci_log="${RUNNER_TEMP:-/tmp}/ci_artifact/ci_artifact_bash.log"
-          # Render log content directly onto the workflow run summary page.
-          {
-            echo "## NCO Consistency Bash CI (ci_artifact_bash.log)"
-            echo '```text'
-            if [[ -f "${ci_log}" ]]; then
-              cat "${ci_log}"
-            else
-              echo "No centralized log generated (workflow aborted early)."
-            fi
-            echo '```'
-          } >> "${GITHUB_STEP_SUMMARY}"
+          art_dir="${RUNNER_TEMP:-/tmp}/ci_artifact"
+          ci_log="${art_dir}/ci_artifact_bash.log"
+          summary_md="${RUNNER_TEMP:-/tmp}/bash_step_summary.md"
+          tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
 
-      # Upload downloadable ci_artifact_bash on the workflow run page.
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" ]]; then
+            if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+              tool_py="${RUNNER_TEMP:-/tmp}/trusted_base/${tool_rel}"
+              if [[ ! -f "${tool_py}" && "${PR_HEAD_REPO}" == "NOAA-EMC/omd-ci-workflow" ]]; then
+                tool_py="${GITHUB_WORKSPACE:-$(pwd)}/${tool_rel}"
+              fi
+            else
+              tool_py="${GITHUB_WORKSPACE:-$(pwd)}/${tool_rel}"
+            fi
+          else
+            tool_py="${RUNNER_TEMP:-/tmp}/omd-ci-workflow/${tool_rel}"
+          fi
+
+          if [[ ! -f "${tool_py}" || ! -r "${tool_py}" ]]; then
+            {
+              echo "## NCO Consistency Bash Analysis"
+              echo ""
+              echo ":x: **Execution Failure:** Summary helper tool not found."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::error::Required helper tool missing: ${tool_py}"
+            exit 1
+          fi
+
+          if [[ ! -s "${ci_log}" ]]; then
+            {
+              echo "## NCO Consistency Bash Analysis"
+              echo ""
+              echo ":x: **Execution Failure:** Centralized log was not generated."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::error::Centralized log missing or empty: ${ci_log}"
+            exit 1
+          fi
+
+          py_rc=0
+          python3 "${tool_py}" "${art_dir}" "${summary_md}" >/dev/null || py_rc=$?
+          if [[ -f "${summary_md}" ]]; then
+            cat "${summary_md}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          if (( py_rc != 0 )); then
+            echo "::error::Summary generator exited with code ${py_rc}."
+            exit "${py_rc}"
+          fi
+
+      # Upload read-only downloadable ci_artifact_bash archive for 14 days.
       - name: Upload downloadable ci_artifact
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          # Deterministic per-pillar artifact name (default: ci_artifact_bash).
           name: ${{ inputs.artifact_name || 'ci_artifact_bash' }}
-          # Upload ci_artifact directory (log, skip files, XMLs, PR metadata).
           path: ${{ runner.temp }}/ci_artifact
-          # Warn instead of failing if an early step aborted before staging.
-          if-no-files-found: warn
-          # Exclude hidden temporary files from the downloadable zip.
+          if-no-files-found: error
           include-hidden-files: false
-          # Retain downloadable ci_artifact for 14 days.
           retention-days: 14

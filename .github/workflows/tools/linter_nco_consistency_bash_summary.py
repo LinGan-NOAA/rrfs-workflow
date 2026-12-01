@@ -1,351 +1,555 @@
 #!/usr/bin/env python3
-"""Render a sanitized sticky PR summary comment from ci_artifact_bash.
+"""Render a sanitized GitHub Step Summary from ci_artifact_bash.
 
-Reads Checkstyle XML diagnostics (shellcheck.checkstyle.xml and
-nco_conventions.checkstyle.xml), dedicated skip/exclusion audit files
-(excluded_files_from_list.txt and inline_skipped_directives.txt), and the
-centralized log (ci_artifact_bash.log). Enforces a strict 10 MB size ceiling
-(CWE-770), escapes Markdown table cells, surfaces prominent skip alerts
-(CWE-285), and caps output under GitHub's 65,536-character PR comment limit.
+Enforces a 10 MiB per-file parser cap (degrading gracefully to a truncated
+summary on oversized logs/XMLs without altering linter pass/fail status),
+renders operational execution failures independently of lint findings,
+balances ShellCheck and NCO convention table rows, bounds individual field
+lengths, and guarantees structural <details> closure on summary truncation.
 """
 
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 
-# Hidden HTML marker used to locate and update the single sticky PR comment.
-SUMMARY_MARKER = "<!-- bash-code-analysis-summary -->"
-# Maximum bytes permitted per untrusted artifact file (10 MB ceiling).
+# Per-file parser safety cap (10 MiB); oversized files degrade gracefully.
 MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
-# Maximum table rows rendered per section to keep PR comments readable.
+# Tail byte window read from oversized logs to capture final SUMMARY status.
+LOG_TAIL_BYTES = 65536
+# Maximum rows rendered per table/list section.
 MAX_ROWS = 50
-# Maximum total character length to stay safely below GitHub's 65,536 limit.
-MAX_COMMENT_CHARS = 65000
+# Maximum total characters written to GITHUB_STEP_SUMMARY.
+MAX_SUMMARY_CHARS = 65000
+# Pre-escaping character bounds for individual rendered fields.
+MAX_PATH_CHARS = 240
+MAX_MSG_CHARS = 400
+MAX_ITEM_CHARS = 320
+# Match colon-delimited file:line:#directive while preserving colons in paths.
+INLINE_SKIP_RE = re.compile(r"^(.*):([0-9]+):(#.*)$")
+MARKDOWN_PUNCTUATION = frozenset(
+    r"""!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~"""
+)
+# Rule-level FAIL prefixes represented in Checkstyle XML / exit status.
+RULE_FAIL_PREFIXES = (
+    "FAIL (shebang_script):",
+    "FAIL (bash_setx):",
+    "FAIL (bash_exitzero):",
+    "FAIL (bash_shellcheck):",
+    "FAIL (security_symlink):",
+    "FAIL (security_filename):",
+)
 
 
-def _validate_file_size(path):
-    """Ensure an artifact file exists and does not exceed MAX_ARTIFACT_BYTES.
-
-    Args:
-        path: Filesystem path to a file inside ci_artifact_bash.
-
-    Returns:
-        True if the file exists, is non-empty, and is within the size ceiling.
-
-    Raises:
-        ValueError: If the file exceeds MAX_ARTIFACT_BYTES.
-    """
-    # Return False immediately if the optional file is absent.
+def _inspect_file(path, required=False, allow_empty=True):
+    """Check file existence, emptiness, and 10 MiB parser cap status."""
     if not os.path.isfile(path):
-        return False
-    # Measure exact byte length on disk before reading into memory.
-    size = os.path.getsize(path)
-    # Abort if an untrusted artifact exceeds the 10 MB safety ceiling.
-    if size > MAX_ARTIFACT_BYTES:
-        raise ValueError(
-            f"Artifact {os.path.basename(path)} ({size} bytes) exceeds "
-            f"MAX_ARTIFACT_BYTES ({MAX_ARTIFACT_BYTES})."
-        )
-    # Return True only when the file contains data to parse.
-    return size > 0
-
-
-def md_cell(text):
-    """Escape pipe characters and strip newlines for safe Markdown table cells.
-
-    Args:
-        text: Raw diagnostic message, file path, or directive string.
-
-    Returns:
-        Single-line string safe for embedding inside a Markdown table cell.
-    """
-    # Convert non-string values safely to string.
-    raw = "" if text is None else str(text)
-    # Strip carriage returns and replace newlines with spaces.
-    cleaned = raw.replace("\r", "").replace("\n", " ").strip()
-    # Escape Markdown pipe delimiters to prevent table column injection.
-    return cleaned.replace("|", "\\|")
-
-
-def parse_checkstyle(path):
-    """Parse a Checkstyle XML file safely using xml.etree.ElementTree.
-
-    Args:
-        path: Path to a *.checkstyle.xml file inside ci_artifact_bash.
-
-    Returns:
-        List of finding dicts containing file, line, column, severity,
-        source, and message keys.
-    """
-    # Return an empty list if the XML file is missing or empty.
-    if not _validate_file_size(path):
-        return []
-    # Parse XML with standard ElementTree (immune to external entity XXE).
-    tree = ET.parse(path)
-    root = tree.getroot()
-    findings = []
-    # Iterate over every <file> element in the Checkstyle report.
-    for file_el in root.findall("file"):
-        fname = file_el.attrib.get("name", "")
-        # Normalize leading ./ prefix for clean display in PR tables.
-        if fname.startswith("./"):
-            fname = fname[2:]
-        # Extract each <error> child element under the file node.
-        for err_el in file_el.findall("error"):
-            findings.append(
-                {
-                    "file": fname,
-                    "line": err_el.attrib.get("line", "0"),
-                    "column": err_el.attrib.get("column", "0"),
-                    "severity": err_el.attrib.get("severity", "warning"),
-                    "source": err_el.attrib.get("source", "shellcheck"),
-                    "message": err_el.attrib.get("message", ""),
-                }
+        if required:
+            raise FileNotFoundError(
+                f"Required artifact file missing: {os.path.basename(path)}"
             )
-    return findings
+        return 0, False
+    size = os.path.getsize(path)
+    if required and not allow_empty and size == 0:
+        raise ValueError(
+            f"Required artifact file is empty: {os.path.basename(path)}"
+        )
+    return size, size > MAX_ARTIFACT_BYTES
+
+
+def _clean_text(text, max_len=MAX_ITEM_CHARS):
+    """Strip control characters and bound field length prior to escaping."""
+    raw = "" if text is None else str(text)
+    raw = raw.replace("\r", "").replace("\n", " ").replace("\t", " ")
+    chars = [
+        ch if (ord(ch) >= 32 and ord(ch) != 127) else "?"
+        for ch in raw
+    ]
+    cleaned = "".join(chars).strip()
+    if max_len and len(cleaned) > max_len:
+        cleaned = cleaned[: max_len - 3] + "..."
+    return cleaned
+
+
+def _escape_markdown_text(text):
+    """Encode HTML and Markdown punctuation so untrusted text stays literal."""
+    escaped = []
+    for char in text:
+        if char == "&":
+            escaped.append("&amp;")
+        elif char == "<":
+            escaped.append("&lt;")
+        elif char == ">":
+            escaped.append("&gt;")
+        elif char == '"':
+            escaped.append("&quot;")
+        elif char == "'":
+            escaped.append("&#x27;")
+        elif char in MARKDOWN_PUNCTUATION:
+            escaped.append(f"&#{ord(char)};")
+        else:
+            escaped.append(char)
+    return "".join(escaped)
+
+
+def md_cell(text, max_len=MAX_MSG_CHARS):
+    """Render bounded untrusted text literally inside Markdown table cells."""
+    cleaned = _clean_text(text, max_len=max_len)
+    return _escape_markdown_text(cleaned)
+
+
+def md_code(text, max_len=MAX_ITEM_CHARS):
+    """Render bounded untrusted text literally inside a fixed HTML code tag."""
+    cleaned = _clean_text(text, max_len=max_len)
+    return f"<code>{_escape_markdown_text(cleaned)}</code>"
+
+
+def parse_checkstyle(path, required=True):
+    """Stream-parse Checkstyle XML within the 10 MiB cap."""
+    size, oversized = _inspect_file(path, required=required, allow_empty=True)
+    if size == 0:
+        return [], 0, False
+    if oversized:
+        return [], 0, True
+    findings = []
+    total_count = 0
+    current_file = ""
+    root = None
+    context = ET.iterparse(path, events=("start", "end"))
+    for event, elem in context:
+        if event == "start":
+            if root is None:
+                root = elem
+            elif elem.tag == "file":
+                fname = elem.attrib.get("name", "")
+                current_file = fname[2:] if fname.startswith("./") else fname
+        elif event == "end":
+            if elem.tag == "error":
+                total_count += 1
+                if len(findings) < MAX_ROWS:
+                    findings.append(
+                        {
+                            "file": current_file,
+                            "line": elem.attrib.get("line", "0"),
+                            "severity": elem.attrib.get("severity", "warning"),
+                            "source": elem.attrib.get("source", "shellcheck"),
+                            "message": elem.attrib.get("message", ""),
+                        }
+                    )
+                elem.clear()
+            elif elem.tag == "file":
+                elem.clear()
+                if root is not None:
+                    root.clear()
+    return findings, total_count, False
+
+
+def select_balanced_findings(nco_rows, sc_rows, limit=MAX_ROWS):
+    """Balance NCO convention and ShellCheck rows with unused-slot spillover."""
+    if len(nco_rows) + len(sc_rows) <= limit:
+        return nco_rows + sc_rows
+    half = limit // 2
+    if len(nco_rows) <= half:
+        sc_quota = limit - len(nco_rows)
+        return nco_rows + sc_rows[:sc_quota]
+    if len(sc_rows) <= half:
+        nco_quota = limit - len(sc_rows)
+        return nco_rows[:nco_quota] + sc_rows
+    return nco_rows[:half] + sc_rows[: limit - half]
+
+
+def _iter_bounded_lines(path, max_bytes=MAX_ARTIFACT_BYTES):
+    """Yield UTF-8 lines up to max_bytes without loading oversized files."""
+    read_bytes = 0
+    with open(path, "rb") as bfh:
+        for raw_line in bfh:
+            read_bytes += len(raw_line)
+            if read_bytes > max_bytes:
+                break
+            yield raw_line.decode("utf-8", errors="replace")
 
 
 def read_excluded_entries(path):
-    """Read configured exclusion rules and matched files from dedicated file.
-
-    Args:
-        path: Path to excluded_files_from_list.txt.
-
-    Returns:
-        Tuple of (rules_list, matched_files_list).
-    """
-    # Return empty lists when the exclusion log is absent or empty.
-    if not _validate_file_size(path):
-        return [], []
+    """Read configured exclusion rules and matched file counts within cap."""
+    size, oversized = _inspect_file(path, required=False)
+    if size == 0:
+        return [], 0, 0, False
     rules = []
-    matched = []
-    # Read lines safely using UTF-8 with replacement for malformed bytes.
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            text = line.strip()
-            if not text:
-                continue
-            # Separate matched file records from configured .lst patterns.
-            if text.startswith("MATCHED_FILE: "):
-                matched.append(text[len("MATCHED_FILE: "):])
-            else:
+    rules_total = 0
+    matched_total = 0
+    for line in _iter_bounded_lines(path):
+        text = line.strip()
+        if not text:
+            continue
+        if text.startswith("MATCHED_FILE: "):
+            matched_total += 1
+        else:
+            rules_total += 1
+            if len(rules) < MAX_ROWS:
                 rules.append(text)
-    return rules, matched
+    return rules, rules_total, matched_total, oversized
 
 
 def read_inline_skips(path):
-    """Read file:line:directive inline skip records from dedicated file.
-
-    Args:
-        path: Path to inline_skipped_directives.txt.
-
-    Returns:
-        List of (file_path, line_num, directive_text) tuples.
-    """
-    # Return an empty list when no inline skips were recorded.
-    if not _validate_file_size(path):
-        return []
+    """Read file:line:#directive skip records within the 10 MiB cap."""
+    size, oversized = _inspect_file(path, required=False)
+    if size == 0:
+        return [], 0, False
     skips = []
-    # Parse each colon-delimited file:line:directive entry.
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            text = line.strip()
-            if not text:
-                continue
-            parts = text.split(":", 2)
-            if len(parts) == 3:
-                skips.append((parts[0], parts[1], parts[2]))
-    return skips
+    skips_total = 0
+    for line in _iter_bounded_lines(path):
+        text = line.strip()
+        if not text:
+            continue
+        match = INLINE_SKIP_RE.match(text)
+        if match:
+            skips_total += 1
+            if len(skips) < MAX_ROWS:
+                skips.append((match.group(1), match.group(2), match.group(3)))
+    return skips, skips_total, oversized
+
+
+def _consume_log_line(text, data):
+    """Classify a single centralized log line into audit counters."""
+    if text.startswith("POLICY_SOURCE: "):
+        data["policy_source"] = text[len("POLICY_SOURCE: "):]
+    elif text.startswith("NO_TARGETS: "):
+        data["no_targets"] = True
+    elif text.startswith("CHECKED_FILE: "):
+        data["checked_total"] += 1
+        if len(data["checked"]) < MAX_ROWS:
+            data["checked"].append(text[len("CHECKED_FILE: "):])
+    elif text.startswith("SKIPPED_FILE: "):
+        data["skipped_files_total"] += 1
+        if len(data["skipped_files"]) < MAX_ROWS:
+            data["skipped_files"].append(text[len("SKIPPED_FILE: "):])
+    elif text.startswith("SKIPPED_CHECK: "):
+        data["skipped_checks_total"] += 1
+    elif text.startswith("GLOBAL_SKIP: "):
+        data["global_skips_total"] += 1
+    elif text.startswith("WARNING (tool_stderr): "):
+        data["tool_warnings_total"] += 1
+        if len(data["tool_warnings"]) < MAX_ROWS:
+            data["tool_warnings"].append(text)
+    elif text.startswith("FAIL ("):
+        if text.startswith(RULE_FAIL_PREFIXES):
+            data["rule_fails_total"] += 1
+        else:
+            data["exec_failures_total"] += 1
+            if len(data["exec_failures"]) < MAX_ROWS:
+                data["exec_failures"].append(text)
+    elif text.startswith("SUMMARY: bash-check exiting with status "):
+        data["saw_summary"] = True
+        status_str = text.rsplit(" ", 1)[-1]
+        data["exit_nonzero"] = status_str != "0"
 
 
 def parse_central_log(path):
-    """Extract checked files, skipped files, global skips, and failures.
-
-    Args:
-        path: Path to centralized ci_artifact_bash.log.
-
-    Returns:
-        Dict with checked, skipped_files, global_skips, and failures lists.
-    """
+    """Extract audit metrics, execution failures, and summary status."""
+    size, oversized = _inspect_file(path, required=True, allow_empty=False)
     data = {
+        "policy_source": "",
         "checked": [],
+        "checked_total": 0,
         "skipped_files": [],
-        "global_skips": [],
-        "failures": [],
+        "skipped_files_total": 0,
+        "skipped_checks_total": 0,
+        "global_skips_total": 0,
+        "rule_fails_total": 0,
+        "exec_failures": [],
+        "exec_failures_total": 0,
+        "tool_warnings": [],
+        "tool_warnings_total": 0,
+        "no_targets": False,
+        "saw_summary": False,
+        "exit_nonzero": False,
+        "oversized": oversized,
     }
-    # Return empty collections if ci_artifact_bash.log is absent or empty.
-    if not _validate_file_size(path):
-        return data
-    # Classify structured log prefixes in a single streaming pass.
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
+    for line in _iter_bounded_lines(path):
+        text = line.strip()
+        if text:
+            _consume_log_line(text, data)
+
+    if oversized and not data["saw_summary"]:
+        with open(path, "rb") as bfh:
+            bfh.seek(max(0, size - LOG_TAIL_BYTES))
+            tail_lines = bfh.read().decode(
+                "utf-8", errors="replace"
+            ).splitlines()
+        for line in tail_lines[1:]:
             text = line.strip()
-            if not text:
-                continue
-            if text.startswith("CHECKED_FILE: "):
-                data["checked"].append(text[len("CHECKED_FILE: "):])
-            elif text.startswith("SKIPPED_FILE: "):
-                data["skipped_files"].append(text[len("SKIPPED_FILE: "):])
-            elif text.startswith("GLOBAL_SKIP: "):
-                data["global_skips"].append(text[len("GLOBAL_SKIP: "):])
-            elif text.startswith("FAIL ("):
-                data["failures"].append(text)
+            if text.startswith(
+                ("SUMMARY: ", "FAIL (", "NO_TARGETS: ", "WARNING (tool_stderr): ")
+            ):
+                _consume_log_line(text, data)
+
+    if not data["saw_summary"]:
+        data["exec_failures_total"] += 1
+        data["exec_failures"].append(
+            "FAIL (incomplete_run): ci_artifact_bash.log missing SUMMARY line"
+        )
     return data
 
 
-def build_comment(art_dir, run_url=""):
-    """Construct the complete sanitized Markdown PR summary comment.
+def _assemble_bounded_markdown(top_lines, summary_hdr, detail_lines):
+    """Assemble Markdown within MAX_SUMMARY_CHARS keeping <details> closed."""
+    notice = (
+        "\n*Summary truncated to fit GitHub limit; download "
+        "`ci_artifact_bash` for complete logs.*\n"
+    )
+    close_block = "\n</details>\n"
+    open_line = f"<details><summary>{summary_hdr}</summary>"
 
-    Args:
-        art_dir: Directory containing downloaded ci_artifact_bash files.
-        run_url: Optional URL to the analyzer GitHub Actions run.
+    out = []
+    used = 0
+    truncated = False
+    hard_cap = MAX_SUMMARY_CHARS - len(notice) - 2
 
-    Returns:
-        Tuple of (markdown_text, has_findings_bool).
-    """
-    # Parse both Checkstyle XML files inside ci_artifact_bash.
-    sc_findings = parse_checkstyle(
-        os.path.join(art_dir, "shellcheck.checkstyle.xml")
+    for line in top_lines:
+        need = len(line) + 1
+        if used + need > hard_cap:
+            truncated = True
+            break
+        out.append(line)
+        used += need
+
+    detail_hdr = ["", "### Checked Files, Exclusions & Inline Line Skips"]
+    min_detail_cost = (
+        sum(len(x) + 1 for x in detail_hdr)
+        + len(open_line)
+        + 1
+        + len(close_block)
     )
-    nco_findings = parse_checkstyle(
-        os.path.join(art_dir, "nco_conventions.checkstyle.xml")
+    if not truncated and used + min_detail_cost <= hard_cap:
+        for line in detail_hdr:
+            out.append(line)
+            used += len(line) + 1
+        out.append(open_line)
+        used += len(open_line) + 1
+        for line in detail_lines:
+            need = len(line) + 1
+            if used + need + len(close_block) > hard_cap:
+                truncated = True
+                break
+            out.append(line)
+            used += need
+        out.append("</details>")
+    else:
+        truncated = True
+
+    body = "\n".join(out) + "\n"
+    if truncated:
+        body += notice
+    return body
+
+
+def build_summary(art_dir):
+    """Construct the complete sanitized Markdown GitHub Step Summary."""
+    sc_path = os.path.join(art_dir, "shellcheck.checkstyle.xml")
+    nco_path = os.path.join(art_dir, "nco_conventions.checkstyle.xml")
+    excl_path = os.path.join(art_dir, "excluded_files_from_list.txt")
+    skip_path = os.path.join(art_dir, "inline_skipped_directives.txt")
+    log_path = os.path.join(art_dir, "ci_artifact_bash.log")
+
+    sc_rows, sc_total, sc_over = parse_checkstyle(sc_path, required=True)
+    nco_rows, nco_total, nco_over = parse_checkstyle(nco_path, required=True)
+    rules, rules_total, matched_total, excl_over = read_excluded_entries(
+        excl_path
     )
-    all_findings = sc_findings + nco_findings
-    # Read dedicated exclusion and inline skip files kept in ci_artifact_bash.
-    rules, matched_excl = read_excluded_entries(
-        os.path.join(art_dir, "excluded_files_from_list.txt")
+    inline_skips, inline_total, skip_over = read_inline_skips(skip_path)
+    log_data = parse_central_log(log_path)
+
+    oversized_names = []
+    for flag, fname in (
+        (sc_over, "shellcheck.checkstyle.xml"),
+        (nco_over, "nco_conventions.checkstyle.xml"),
+        (excl_over, "excluded_files_from_list.txt"),
+        (skip_over, "inline_skipped_directives.txt"),
+        (log_data["oversized"], "ci_artifact_bash.log"),
+    ):
+        if flag:
+            oversized_names.append(fname)
+
+    total_findings = sc_total + nco_total
+    combined_rows = select_balanced_findings(nco_rows, sc_rows, limit=MAX_ROWS)
+    exec_total = log_data["exec_failures_total"]
+    has_findings = bool(
+        total_findings
+        or exec_total
+        or log_data["rule_fails_total"]
+        or log_data["exit_nonzero"]
     )
-    inline_skips = read_inline_skips(
-        os.path.join(art_dir, "inline_skipped_directives.txt")
-    )
-    # Read checked files, skipped files, global skips, and failures from log.
-    log_data = parse_central_log(
-        os.path.join(art_dir, "ci_artifact_bash.log")
-    )
-    checked = log_data["checked"]
-    skipped_files = log_data["skipped_files"]
-    global_skips = log_data["global_skips"]
-    failures = log_data["failures"]
-    has_findings = bool(all_findings or failures)
-    # Start comment with hidden sticky marker and title heading.
-    lines = [SUMMARY_MARKER, "## NCO Consistency Bash Analysis", ""]
-    # Render prominent uncollapsed security/audit warning if skips exist.
-    if inline_skips or global_skips or matched_excl or skipped_files:
-        lines.append(
-            f"> :warning: **Audit Alert:** {len(global_skips)} global "
-            f"override(s), {len(skipped_files)} skipped file(s), and "
-            f"{len(inline_skips)} inline skip directive(s) were detected. "
+
+    top_lines = ["## NCO Consistency Bash Analysis", ""]
+    if log_data["policy_source"]:
+        top_lines.append(
+            "*Exclusion policy source: "
+            f"{md_code(log_data['policy_source'], MAX_PATH_CHARS)}*"
+        )
+        top_lines.append("")
+
+    if oversized_names:
+        joined = ", ".join(oversized_names)
+        top_lines.append(
+            "> :warning: **Artifact Size Cap Notice:** File(s) exceeded the "
+            f"10 MiB summary parser cap ({md_code(joined, MAX_ITEM_CHARS)}). "
+            "Counts/tables below reflect bounded parsing; download "
+            "`ci_artifact_bash` for full raw outputs."
+        )
+        top_lines.append("")
+
+    checked_total = log_data["checked_total"]
+    skipped_files_total = log_data["skipped_files_total"]
+    skipped_checks_total = log_data["skipped_checks_total"]
+    global_skips_total = log_data["global_skips_total"]
+
+    if (
+        inline_total
+        or global_skips_total
+        or matched_total
+        or skipped_files_total
+        or skipped_checks_total
+    ):
+        top_lines.append(
+            f"> :warning: **Audit Alert:** {global_skips_total} global "
+            f"override(s), {skipped_files_total} skipped file(s), "
+            f"{skipped_checks_total} skipped check(s), and "
+            f"{inline_total} inline skip directive(s) were detected. "
             "Review the audit details below."
         )
-        lines.append("")
-    # Render pass/fail status banner and findings table.
+        top_lines.append("")
+
     if not has_findings:
-        lines.append(
-            ":white_check_mark: **ShellCheck** and **NCO Bash conventions** "
-            "found no issues."
-        )
+        if log_data["no_targets"]:
+            top_lines.append(
+                ":information_source: **No eligible Bash target files "
+                "remained after selection and exclusions; checks were "
+                "skipped.**"
+            )
+        else:
+            top_lines.append(
+                ":white_check_mark: **ShellCheck** and **NCO Bash conventions** "
+                f"found no issues across **{checked_total}** checked script(s)."
+            )
     else:
-        lines.append(
-            f":x: Found **{len(sc_findings)}** ShellCheck finding(s) and "
-            f"**{len(nco_findings)}** NCO convention/security finding(s)."
+        top_lines.append(
+            f":x: Found **{nco_total}** NCO convention/security finding(s), "
+            f"**{sc_total}** ShellCheck finding(s), and "
+            f"**{exec_total}** operational execution failure(s)."
         )
-        if all_findings:
-            lines.append("")
-            lines.append("### Findings")
-            lines.append("| File | Line | Severity | Rule | Message |")
-            lines.append("| --- | --- | --- | --- | --- |")
-            for item in all_findings[:MAX_ROWS]:
-                lines.append(
-                    f"| `{md_cell(item['file'])}` | {md_cell(item['line'])} "
-                    f"| {md_cell(item['severity'])} "
-                    f"| `{md_cell(item['source'])}` "
-                    f"| {md_cell(item['message'])} |"
-                )
-            if len(all_findings) > MAX_ROWS:
-                extra = len(all_findings) - MAX_ROWS
-                lines.append(
-                    f"\n*Showing first {MAX_ROWS} of {len(all_findings)} "
-                    f"findings ({extra} truncated).*"
-                )
-        elif failures:
-            lines.append("")
-            lines.append("### Execution Failures")
-            for item in failures[:MAX_ROWS]:
-                lines.append(f"- `{md_cell(item)}`")
-    # Append collapsible audit section combining log + dedicated skip files.
-    lines.append("")
-    lines.append("### Checked Files, Exclusions & Inline Line Skips")
+
+    # Render operational execution failures independently of lint findings.
+    if log_data["exec_failures"]:
+        top_lines.append("")
+        top_lines.append("### Execution Failures")
+        for item in log_data["exec_failures"]:
+            top_lines.append(f"- {md_code(item, MAX_MSG_CHARS)}")
+        if exec_total > len(log_data["exec_failures"]):
+            extra_exec = exec_total - len(log_data["exec_failures"])
+            top_lines.append(
+                f"\n*({extra_exec} additional execution failure(s) omitted; "
+                "see `ci_artifact_bash.log`.)*"
+            )
+
+    if log_data["tool_warnings"]:
+        top_lines.append("")
+        top_lines.append("### Tool Warnings")
+        for item in log_data["tool_warnings"]:
+            top_lines.append(f"- {md_code(item, MAX_MSG_CHARS)}")
+        if log_data["tool_warnings_total"] > len(log_data["tool_warnings"]):
+            omitted = log_data["tool_warnings_total"] - len(log_data["tool_warnings"])
+            top_lines.append(
+                f"\n*({omitted} additional tool warning(s) omitted; "
+                "see `ci_artifact_bash.log`.)*"
+            )
+
+    # Render balanced NCO + ShellCheck findings table.
+    if combined_rows:
+        top_lines.append("")
+        top_lines.append("### Findings")
+        top_lines.append("| File | Line | Severity | Rule | Message |")
+        top_lines.append("| --- | --- | --- | --- | --- |")
+        shown_nco = 0
+        shown_sc = 0
+        for item in combined_rows:
+            if item["source"].startswith("NCO."):
+                shown_nco += 1
+            else:
+                shown_sc += 1
+            top_lines.append(
+                f"| {md_code(item['file'], MAX_PATH_CHARS)} "
+                f"| {md_cell(item['line'], 16)} "
+                f"| {md_cell(item['severity'], 24)} "
+                f"| {md_code(item['source'], 64)} "
+                f"| {md_cell(item['message'], MAX_MSG_CHARS)} |"
+            )
+        if total_findings > len(combined_rows):
+            top_lines.append(
+                f"\n*Showing {shown_nco} of {nco_total} NCO finding(s) and "
+                f"{shown_sc} of {sc_total} ShellCheck finding(s) "
+                "(balanced cap of 50; see downloadable `ci_artifact_bash`).*"
+            )
+    elif has_findings and not log_data["exec_failures"]:
+        top_lines.append("")
+        top_lines.append(
+            "*Linter reported failures in `ci_artifact_bash.log`; download "
+            "`ci_artifact_bash` to inspect full Checkstyle XML output.*"
+        )
+
     summary_hdr = (
-        f"Checked ({len(checked)}) | Excluded via list "
-        f"({len(rules)} rules, {len(matched_excl)} matched) | "
-        f"Skipped files ({len(skipped_files)}) | "
-        f"Inline skips ({len(inline_skips)})"
+        f"Checked ({checked_total}) | Excluded via list "
+        f"({rules_total} rules, {matched_total} matched) | "
+        f"Skipped files ({skipped_files_total}) | "
+        f"Inline skips ({inline_total})"
     )
-    lines.append(f"<details><summary>{summary_hdr}</summary>")
-    lines.append("")
-    lines.append("**Checked files:**")
-    if checked:
-        for entry in checked[:MAX_ROWS]:
-            lines.append(f"- `{md_cell(entry)}`")
+    detail_lines = ["", "**Checked files:**"]
+    if log_data["checked"]:
+        for entry in log_data["checked"]:
+            detail_lines.append(f"- {md_code(entry, MAX_ITEM_CHARS)}")
     else:
-        lines.append("- *None*")
-    lines.append("")
-    lines.append(
+        detail_lines.append("- *None*")
+
+    detail_lines.append("")
+    detail_lines.append(
         "**Configured exclusion rules (`excluded_files_from_list.txt`):**"
     )
     if rules:
-        for entry in rules[:MAX_ROWS]:
-            lines.append(f"- `{md_cell(entry)}`")
+        for entry in rules:
+            detail_lines.append(f"- {md_code(entry, MAX_PATH_CHARS)}")
     else:
-        lines.append("- *None*")
-    lines.append("")
-    lines.append("**Skipped files:**")
-    if skipped_files:
-        for entry in skipped_files[:MAX_ROWS]:
-            lines.append(f"- `{md_cell(entry)}`")
+        detail_lines.append("- *None*")
+
+    detail_lines.append("")
+    detail_lines.append("**Skipped files:**")
+    if log_data["skipped_files"]:
+        for entry in log_data["skipped_files"]:
+            detail_lines.append(f"- {md_code(entry, MAX_ITEM_CHARS)}")
     else:
-        lines.append("- *None*")
-    lines.append("")
-    lines.append("**Skipped lines (`inline_skipped_directives.txt`):**")
+        detail_lines.append("- *None*")
+
+    detail_lines.append("")
+    detail_lines.append("**Skipped lines (`inline_skipped_directives.txt`):**")
     if inline_skips:
-        lines.append("")
-        lines.append("| File | Line | Directive |")
-        lines.append("| --- | --- | --- |")
-        for fpath, lnum, dtext in inline_skips[:MAX_ROWS]:
-            lines.append(
-                f"| `{md_cell(fpath)}` | {md_cell(lnum)} "
-                f"| `{md_cell(dtext)}` |"
+        detail_lines.append("")
+        detail_lines.append("| File | Line | Directive |")
+        detail_lines.append("| --- | --- | --- |")
+        for fpath, lnum, dtext in inline_skips:
+            detail_lines.append(
+                f"| {md_code(fpath, MAX_PATH_CHARS)} "
+                f"| {md_cell(lnum, 16)} "
+                f"| {md_code(dtext, MAX_ITEM_CHARS)} |"
             )
     else:
-        lines.append("- *None*")
-    lines.append("")
-    lines.append("</details>")
-    # Append workflow run link when provided via RUN_URL environment variable.
-    if run_url:
-        safe_url = md_cell(run_url)
-        lines.append("")
-        lines.append(
-            f"[View full workflow run and ci_artifact_bash]({safe_url})"
-        )
-    # Assemble body and enforce GitHub's 65,000-character safety cap.
-    body = "\n".join(lines) + "\n"
-    if len(body) > MAX_COMMENT_CHARS:
-        notice = "\n\n*Comment truncated to fit GitHub length limit.*\n"
-        body = body[: MAX_COMMENT_CHARS - len(notice)] + notice
+        detail_lines.append("- *None*")
+    detail_lines.append("")
+
+    body = _assemble_bounded_markdown(top_lines, summary_hdr, detail_lines)
     return body, has_findings
 
 
 def main(argv=None):
-    """CLI entrypoint: generate PR comment file and print '1' or '0'.
-
-    Args:
-        argv: Optional list of CLI arguments [art_dir, output_md_path].
-
-    Returns:
-        Exit code 0 on success, 2 on invalid arguments.
-    """
+    """CLI entrypoint: generate Step Summary Markdown or fail closed."""
     args = sys.argv[1:] if argv is None else argv
-    # Require ci_artifact_bash directory and output Markdown path arguments.
     if len(args) != 2:
         sys.stderr.write(
             "Usage: linter_nco_consistency_bash_summary.py "
@@ -353,13 +557,22 @@ def main(argv=None):
         )
         return 2
     art_dir, out_path = args[0], args[1]
-    run_url = os.environ.get("RUN_URL", "")
-    # Generate sanitized Markdown body and finding indicator.
-    body, has_findings = build_comment(art_dir, run_url=run_url)
-    # Write comment Markdown using UTF-8 encoding.
-    with open(out_path, "w", encoding="utf-8") as fh:
-        fh.write(body)
-    # Print "1" if findings exist, "0" otherwise.
+    try:
+        body, has_findings = build_summary(art_dir)
+        with open(out_path, "w", encoding="utf-8") as fh:
+            fh.write(body)
+    except (FileNotFoundError, ValueError, ET.ParseError, OSError) as exc:
+        err_md = (
+            "## NCO Consistency Bash Analysis\n\n"
+            f":x: **Summary Generation Failure:** {md_code(str(exc))}\n"
+        )
+        try:
+            with open(out_path, "w", encoding="utf-8") as fh:
+                fh.write(err_md)
+        except OSError:
+            pass
+        sys.stderr.write(f"Summary generation failed: {exc}\n")
+        return 1
     print("1" if has_findings else "0")
     return 0
 

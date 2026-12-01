@@ -1,3 +1,23 @@
+# ==============================================================================
+# REPOSITORY-SPECIFIC BASH EXCLUSION MANIFEST
+# ==============================================================================
+# IMPORTANT FOR REUSABLE WORKFLOW CONSUMERS (workflow_call):
+# 1. NCO_Consistency_Bash.yml FAILS CLOSED if the configured `exclude_file`
+#    (default: .github/workflows/exclude_file_list_Bash.lst) does not exist on
+#    the base branch (for pull_request runs) or workspace (for branch pushes).
+# 2. Every entry below (including `./.github/*` and legacy workflow paths) is
+#    specific to THIS repository and MUST NOT be copied blindly into downstream
+#    consumer repositories.
+# 3. Consumer repositories MUST maintain their own reviewed manifest at
+#    `.github/workflows/exclude_file_list_Bash.lst`. If no exclusions are
+#    needed, commit a comment-only file so 100% of Bash scripts (including
+#    `.github/` helper scripts) are checked:
+#
+#      # Neutral starter policy for consumer repositories (0 exclusions):
+#      # Add reviewed repo-relative paths (`./dir/*` or `./path/script.sh`)
+#      # only for intentional, maintainer-approved lint-coverage exceptions.
+# ==============================================================================
+
 ./.github/*
 ./sorc/app_build.sh
 ./sorc/_workaround_/*
