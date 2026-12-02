@@ -2,7 +2,7 @@
 name: NCO_Consistency_Bash
 
 # Define triggers for branch pushes, fork-safe PRs, reusable calls, and manual runs.
-on:
+"on":
   # Run automatically on branch pushes.
   push:
   # Run on internal and external fork pull requests in read-only mode.
