@@ -1,6 +1,7 @@
 #!/bin/bash
 # Regression Test for NCO Implementation Standard Python Linter
 
+
 set -x
 
 # Control whether to keep the mock data
