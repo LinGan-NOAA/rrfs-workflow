@@ -1,124 +1,1224 @@
----
+# Workflow display name shown in GitHub Actions UI.
 name: NCO_Consistency_Yamllint
-"on":
-  push:
-  pull_request:
-  workflow_call:
 
+# Define triggers for branch pushes, fork-safe PRs, reusable calls, and manual runs.
+# Quoted "on" satisfies YAML 1.1/1.2 truthy key rules enforced by this workflow.
+"on":
+  # Run automatically on branch pushes.
+  push:
+  # Run on internal and external fork pull requests in read-only mode.
+  pull_request:
+  # Allow consumer repositories (e.g., GFS, RRFS) to invoke this central workflow.
+  # Supported callers are on the same GitHub.com instance; cross-host and GHES
+  # consumers are out of scope. Caller jobs must grant both read permissions:
+  #
+  #   jobs:
+  #     nco-yamllint:
+  #       uses: NOAA-EMC/omd-ci-workflow/.github/workflows/NCO_Consistency_Yamllint.yml@<40-character-SHA>
+  #       permissions:
+  #         actions: read
+  #         contents: read
+  #
+  # Reusable workflows cannot elevate permissions beyond those granted by callers.
+  workflow_call:
+    inputs:
+      # Required repo-relative exclusion list; default path must exist in the caller repo.
+      exclude_file:
+        description: "Required repo-relative YAML exclusion list."
+        required: false
+        type: string
+        default: ".github/workflows/exclude_file_list_Yamllint.lst"
+      # Downloadable artifact name override to prevent multi-pillar collisions.
+      artifact_name:
+        description: "Downloadable artifact name (default: ci_artifact_yamllint)."
+        required: false
+        type: string
+        default: "ci_artifact_yamllint"
+      # Optional relative folder inside GITHUB_WORKSPACE to mirror ci_artifact.
+      workspace_artifact_dir:
+        description: "Optional relative folder in workspace to mirror ci_artifact."
+        required: false
+        type: string
+        default: ""
+      # Configurable job timeout headroom for large monorepo workspaces.
+      timeout_minutes:
+        description: "Job timeout in minutes for large consumer repositories."
+        required: false
+        type: number
+        default: 30
+  # Allow manual workflow execution from the GitHub Actions tab.
+  workflow_dispatch:
+
+# Enforce least-privilege read-only GITHUB_TOKEN permissions across workflow.
 permissions:
+  actions: read
   contents: read
 
-jobs:
-  yamllint-ci:
-    runs-on: ubuntu-latest
-    env:
-      CI_IGNORE: >-
-        ${{ github.event.head_commit.message }}
-        ${{ github.event.pull_request.title }}${{ github.event.pull_request.body }}
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
+# Cancel superseded pull_request runs while preserving branch push/dispatch runs.
+concurrency:
+  group: >-
+    nco-yamllint-${{ github.workflow }}-${{
+    github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-      - name: Install Yamllint
+# Define pinned Yamllint version, wheel SHA-256 digest, batch size, and dev bypass switch.
+env:
+  YAMLLINT_VERSION: "1.38.0"
+  YAMLLINT_SHA256: "fc394a5b3be980a4062607b8fdddc0843f4fa394152b6da21722f5d59013c220"
+  YAMLLINT_BATCH_SIZE: "200"
+  # Optional owner-maintained 40-char SHA only for standalone non-workflow_call clones.
+  PINNED_OMD_CI_SHA: ""
+  # Development-only bypass: set to "YES" to use local summary helper in cloned repos.
+  # Defaults to OFF if set to "NO", empty, or omitted from this workflow file.
+  development_mode_sha_bypass: "YES"
+  NODE_OPTIONS: "--no-deprecation"
+
+jobs:
+  # Single unprivileged read-only YAML consistency analyzer job.
+  yamllint-consistency-ci:
+    runs-on: ubuntu-latest
+    # Fixed PR approval environment (not caller-overridable); unset on push/dispatch.
+    environment: ${{ github.event_name == 'pull_request' && 'pr-ci-approval' || '' }}
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: ${{ inputs.timeout_minutes || 30 }}
+    steps:
+      # Fail closed on PRs if pr-ci-approval lacks required_reviewers protection.
+      - name: Verify pr-ci-approval environment protection (PR only)
+        if: ${{ github.event_name == 'pull_request' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_FULL: ${{ github.repository }}
         run: |
-          if ! command -v yamllint &> /dev/null; then
-            sudo apt-get update
-            sudo apt-get install --no-install-recommends --yes yamllint
+          # Keep API parse failures distinct from a missing reviewer protection rule.
+          set -euo pipefail
+          endpoint="repos/${REPO_FULL}/environments/pr-ci-approval"
+          resp_file="${RUNNER_TEMP:-/tmp}/.env_api_resp.json"
+          err_file="${RUNNER_TEMP:-/tmp}/.env_api_err.txt"
+          parse_out="${RUNNER_TEMP:-/tmp}/.env_api_parse.txt"
+          parse_err="${RUNNER_TEMP:-/tmp}/.env_api_parse_err.txt"
+
+          compact_diag() {
+            local LC_ALL=C value="$1"
+            value="${value//$'\r'/ }"
+            value="${value//$'\n'/ }"
+            value="${value//$'\t'/ }"
+            value="${value//[[:cntrl:]]/?}"
+            printf '%s' "${value:0:1000}"
+          }
+          emit_error() {
+            local message="$1"
+            local LC_ALL=C log_message="${message}"
+            log_message="${log_message//$'\r'/ }"
+            log_message="${log_message//$'\n'/ }"
+            log_message="${log_message//$'\t'/ }"
+            log_message="${log_message//[[:cntrl:]]/?}"
+            printf 'ERROR: %s\n' "${log_message:0:1200}" >&2
+            message="${message//%/%25}"
+            message="${message//$'\r'/%0D}"
+            message="${message//$'\n'/%0A}"
+            message="${message//:/%3A}"
+            message="${message//,/%2C}"
+            printf '::error::%s\n' "${message}"
+          }
+
+          : > "${resp_file}"
+          : > "${err_file}"
+
+          if ! gh api "${endpoint}" > "${resp_file}" 2> "${err_file}"; then
+            api_diag="$(compact_diag "$(<"${err_file}")")"
+            rm -f "${resp_file}" "${err_file}" "${parse_out}" "${parse_err}"
+            emit_error "Failed querying ${endpoint}: ${api_diag:-gh api returned no diagnostic}. Ensure 'pr-ci-approval' exists and caller grants actions: read."
+            exit 1
           fi
 
-      - name: Check Yaml files
+          if ! jq -r '
+            if type != "object" then
+              error("expected top-level JSON object")
+            elif (.protection_rules | type) != "array" then
+              error("missing or non-array .protection_rules")
+            elif any(.protection_rules[]; type != "object" or (.type | type) != "string") then
+              error(".protection_rules contains an invalid rule")
+            else
+              ([.protection_rules[].type] | index("required_reviewers") != null)
+            end
+          ' "${resp_file}" > "${parse_out}" 2> "${parse_err}"; then
+            parse_diag="$(compact_diag "$(<"${parse_err}")")"
+            rm -f "${resp_file}" "${err_file}" "${parse_out}" "${parse_err}"
+            emit_error "Could not parse environment API response from ${endpoint}: ${parse_diag:-jq failed without a diagnostic}."
+            exit 1
+          fi
+          has_reviewers="$(<"${parse_out}")"
+          rm -f "${resp_file}" "${err_file}" "${parse_out}" "${parse_err}"
+          if [[ "${has_reviewers}" != "true" && "${has_reviewers}" != "false" ]]; then
+            emit_error "Unexpected parsed value for required reviewers at ${endpoint}: '${has_reviewers}'."
+            exit 1
+          fi
+          if [[ "${has_reviewers}" != "true" ]]; then
+            emit_error "Environment 'pr-ci-approval' in ${REPO_FULL} exists but does not have 'Required reviewers' enabled."
+            exit 1
+          fi
+
+      # Shallow credentialless checkout of caller repository without submodules.
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
+
+      # Fetch base-branch exclusion list into RUNNER_TEMP via git (avoids checkout path error).
+      - name: Fetch trusted base exclusion policy (PR only)
+        if: ${{ github.event_name == 'pull_request' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SERVER_URL: ${{ github.server_url }}
+          REPO_FULL: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          EXCLUDE_FILE_REL: ${{ inputs.exclude_file || '.github/workflows/exclude_file_list_Yamllint.lst' }}
+          DEV_SHA_BYPASS: ${{ env.development_mode_sha_bypass }}
+        run: |
+          # Sparse-fetch base SHA directly into RUNNER_TEMP without persisting credentials.
+          set -euo pipefail
+          if [[ ! "${BASE_SHA}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Invalid pull_request.base.sha: '${BASE_SHA}'"
+            exit 1
+          fi
+          tb_dir="${RUNNER_TEMP:-/tmp}/trusted_base"
+          rm -rf "${tb_dir}"
+          mkdir -p "${tb_dir}"
+
+          excl_rel="${EXCLUDE_FILE_REL#./}"
+          excl_rel="${excl_rel%/}"
+          if [[ -z "${excl_rel}" || "${excl_rel}" == "." || "${excl_rel}" == /* || \
+                "${excl_rel}" == *\\* || "${excl_rel}" == ".." || \
+                "${excl_rel}" == "../"* || "${excl_rel}" == *"/.." || \
+                "${excl_rel}" == *"/../"* || "${excl_rel}" == ".git"* || \
+                "${excl_rel}" == *"/.git"* ]]; then
+            echo "::error::Unsafe exclude_file path: '${EXCLUDE_FILE_REL}'"
+            exit 1
+          fi
+
+          auth_b64="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w 0)"
+          repo_url="${SERVER_URL%/}/${REPO_FULL}.git"
+          GIT_TERMINAL_PROMPT=0 git -C "${tb_dir}" init -q
+          GIT_TERMINAL_PROMPT=0 git -C "${tb_dir}" \
+            -c "http.extraHeader=Authorization: basic ${auth_b64}" \
+            -c protocol.version=2 \
+            fetch --no-tags --depth=1 --filter=blob:none "${repo_url}" "${BASE_SHA}"
+
+          fetched_base="$(git -C "${tb_dir}" rev-parse FETCH_HEAD)"
+          if [[ "${fetched_base,,}" != "${BASE_SHA,,}" ]]; then
+            echo "::error::Fetched base SHA (${fetched_base}) != expected (${BASE_SHA})."
+            exit 1
+          fi
+
+          # Extract customer's base-branch exclusion list if present on base branch.
+          if git -C "${tb_dir}" cat-file -e "FETCH_HEAD:${excl_rel}" 2>/dev/null; then
+            git -C "${tb_dir}" checkout -q FETCH_HEAD -- "${excl_rel}"
+          fi
+          tool_rel=".github/workflows/tools/linter_nco_consistency_yamllint_summary.py"
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
+                "${DEV_SHA_BYPASS:-}" == "YES" ]] && \
+             git -C "${tb_dir}" cat-file -e "FETCH_HEAD:${tool_rel}" 2>/dev/null; then
+            git -C "${tb_dir}" checkout -q FETCH_HEAD -- "${tool_rel}"
+          fi
+          rm -rf "${tb_dir}/.git"
+
+      # Resolve called reusable-workflow SHA via job context or unsuppressed run API.
+      - name: Resolve and allowlist omd-ci-workflow helper commit
+        id: resolve-helper
+        if: >-
+          ${{ github.repository != 'NOAA-EMC/omd-ci-workflow'
+          && env.development_mode_sha_bypass != 'YES' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CALLER_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          JOB_WF_REPO: ${{ job.workflow_repository }}
+          JOB_WF_PATH: ${{ job.workflow_file_path }}
+          JOB_WF_REF: ${{ job.workflow_ref }}
+          JOB_WF_SHA: ${{ job.workflow_sha }}
+          OWNER_PIN: ${{ env.PINNED_OMD_CI_SHA }}
+        run: |
+          # Resolve called omd-ci-workflow SHA with full API error diagnostics.
+          set -euo pipefail
+          omd_repo="NOAA-EMC/omd-ci-workflow"
+          omd_path=".github/workflows/NCO_Consistency_Yamllint.yml"
+          omd_wf="${omd_repo}/${omd_path}@"
+          helper_sha=""
+          resolved_via=""
+
+          compact_diag() {
+            local LC_ALL=C value="$1"
+            value="${value//$'\r'/ }"
+            value="${value//$'\n'/ }"
+            value="${value//$'\t'/ }"
+            value="${value//[[:cntrl:]]/?}"
+            printf '%s' "${value:0:1000}"
+          }
+          emit_error() {
+            local message="$1"
+            local LC_ALL=C log_message="${message}"
+            log_message="${log_message//$'\r'/ }"
+            log_message="${log_message//$'\n'/ }"
+            log_message="${log_message//$'\t'/ }"
+            log_message="${log_message//[[:cntrl:]]/?}"
+            printf 'ERROR: %s\n' "${log_message:0:1200}" >&2
+            message="${message//%/%25}"
+            message="${message//$'\r'/%0D}"
+            message="${message//$'\n'/%0A}"
+            message="${message//:/%3A}"
+            message="${message//,/%2C}"
+            printf '::error::%s\n' "${message}"
+          }
+
+          # Helper that queries GitHub REST API and exposes exact errors on failure.
+          gh_api_get() {
+            local ep="$1" out_f="$2" err_f="$3"
+            : > "${out_f}"
+            : > "${err_f}"
+            gh api "${ep}" > "${out_f}" 2> "${err_f}"
+          }
+
+          # Tier 1: Native GitHub.com job.workflow_* context for called reusable workflow.
+          if [[ -n "${JOB_WF_REPO}" || -n "${JOB_WF_SHA}" ]]; then
+            echo "INFO: job.workflow_repository=${JOB_WF_REPO} | path=${JOB_WF_PATH}"
+            if [[ "${JOB_WF_REPO}" == "${omd_repo}" && -n "${JOB_WF_SHA}" ]]; then
+              if [[ "${JOB_WF_REF}" != "${omd_wf}${JOB_WF_SHA}" ]]; then
+                echo "::error::Caller must pin ${omd_wf}<40-char-SHA> (got ${JOB_WF_REF})."
+                exit 1
+              fi
+              helper_sha="${JOB_WF_SHA}"
+              resolved_via="job.workflow_sha"
+            fi
+          fi
+
+          # Tier 2: Fallback to Actions Run-Attempt API when job.workflow_* is empty.
+          if [[ -z "${helper_sha}" && -n "${RUN_ID}" ]]; then
+            run_ep="repos/${CALLER_REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT:-1}"
+            r_json="${RUNNER_TEMP:-/tmp}/.run_attempt.json"
+            r_err="${RUNNER_TEMP:-/tmp}/.run_attempt.err"
+            r_parse_out="${RUNNER_TEMP:-/tmp}/.run_attempt_parse.txt"
+            r_parse_err="${RUNNER_TEMP:-/tmp}/.run_attempt_parse.err"
+            if gh_api_get "${run_ep}" "${r_json}" "${r_err}"; then
+              if ! jq -r --arg expected_path "${omd_path}" \
+                --arg expected_repo "${omd_repo}" \
+                --arg expected_ref_prefix "${omd_wf}" '
+                  if type != "object" then
+                    error("expected top-level JSON object")
+                  elif (has("referenced_workflows") | not) then
+                    error("missing .referenced_workflows")
+                  elif .referenced_workflows == null then
+                    empty
+                  elif (.referenced_workflows | type) != "array" then
+                    error("non-array .referenced_workflows")
+                  elif any(.referenced_workflows[];
+                    type != "object"
+                    or (.path | type) != "string"
+                    or (.sha | type) != "string"
+                    or (has("ref") and .ref != null and (.ref | type) != "string")) then
+                    error(".referenced_workflows contains an invalid entry")
+                  else
+                    [.referenced_workflows[]
+                     | select((.path // "") == $expected_path
+                              or (.path // "") == ($expected_repo + "/" + $expected_path)
+                              or ((.path // "") | endswith("/" + $expected_path)))
+                     | select((.ref // "") | startswith($expected_ref_prefix))][0]
+                    | if . == null then empty else "\(.sha // "")|\(.ref // "")" end
+                  end
+                ' "${r_json}" > "${r_parse_out}" 2> "${r_parse_err}"; then
+                parse_diag="$(compact_diag "$(<"${r_parse_err}")")"
+                rm -f "${r_json}" "${r_err}" "${r_parse_out}" "${r_parse_err}"
+                emit_error "Could not parse Actions run-attempt response from ${run_ep}: ${parse_diag:-jq failed without a diagnostic}."
+                exit 1
+              fi
+              ref_entry="$(<"${r_parse_out}")"
+              rm -f "${r_parse_out}" "${r_parse_err}"
+              if [[ -n "${ref_entry}" ]]; then
+                ref_sha="${ref_entry%%|*}"
+                ref_ref="${ref_entry#*|}"
+                if [[ ! "${ref_sha}" =~ ^[0-9a-fA-F]{40}$ || \
+                      "${ref_ref}" != "${omd_wf}${ref_sha}" ]]; then
+                  rm -f "${r_json}" "${r_err}"
+                  emit_error "Caller must pin ${omd_wf}<40-char-SHA> (got ${ref_ref})."
+                  exit 1
+                fi
+                helper_sha="${ref_sha}"
+                resolved_via="referenced_workflows_api"
+              else
+                echo "::warning::Tier 2 API ${run_ep} succeeded but had no ${omd_wf} entry."
+              fi
+            else
+              r_diag="$(compact_diag "$(<"${r_err}")")"
+              printf '::warning::Tier 2 API %s failed: %s. Ensure caller grants actions: read; cross-host/GHES callers are unsupported.\n' \
+                "${run_ep}" "${r_diag:-gh api returned no diagnostic}"
+            fi
+            rm -f "${r_json}" "${r_err}" "${r_parse_out}" "${r_parse_err}"
+          fi
+
+          # Tier 3: Owner-maintained pin for standalone cloned workflow copies.
+          if [[ -z "${helper_sha}" && -n "${OWNER_PIN}" ]]; then
+            helper_sha="${OWNER_PIN}"
+            resolved_via="PINNED_OMD_CI_SHA"
+          fi
+
+          if [[ ! "${helper_sha}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Unable to resolve a 40-char commit SHA for ${omd_repo}." \
+              "Invoke via ${omd_wf}<40-char-SHA> (or set PINNED_OMD_CI_SHA if cloned)."
+            exit 1
+          fi
+
+          # Allowlist check: helper_sha must be merged into omd-ci-workflow default branch.
+          repo_json="${RUNNER_TEMP:-/tmp}/.omd_repo.json"
+          repo_err="${RUNNER_TEMP:-/tmp}/.omd_repo.err"
+          repo_parse_out="${RUNNER_TEMP:-/tmp}/.omd_repo_parse.txt"
+          repo_parse_err="${RUNNER_TEMP:-/tmp}/.omd_repo_parse.err"
+          if ! gh_api_get "repos/${omd_repo}" "${repo_json}" "${repo_err}"; then
+            diag="$(compact_diag "$(<"${repo_err}")")"
+            rm -f "${repo_json}" "${repo_err}" "${repo_parse_out}" "${repo_parse_err}"
+            emit_error "Failed querying repos/${omd_repo}: ${diag:-gh api returned no diagnostic}."
+            exit 1
+          fi
+          if ! jq -r '
+            if type != "object" then
+              error("expected top-level JSON object")
+            elif (.default_branch | type) != "string" then
+              error("missing or non-string .default_branch")
+            else
+              .default_branch
+            end
+          ' "${repo_json}" > "${repo_parse_out}" 2> "${repo_parse_err}"; then
+            parse_diag="$(compact_diag "$(<"${repo_parse_err}")")"
+            rm -f "${repo_json}" "${repo_err}" "${repo_parse_out}" "${repo_parse_err}"
+            emit_error "Could not parse repository API response from repos/${omd_repo}: ${parse_diag:-jq failed without a diagnostic}."
+            exit 1
+          fi
+          def_branch="$(<"${repo_parse_out}")"
+          rm -f "${repo_json}" "${repo_err}" "${repo_parse_out}" "${repo_parse_err}"
+          if [[ -z "${def_branch}" ]]; then
+            emit_error "Repository API response contained an empty default_branch for ${omd_repo}."
+            exit 1
+          fi
+
+          cmp_ep="repos/${omd_repo}/compare/${def_branch}...${helper_sha}"
+          cmp_json="${RUNNER_TEMP:-/tmp}/.omd_cmp.json"
+          cmp_err="${RUNNER_TEMP:-/tmp}/.omd_cmp.err"
+          cmp_parse_out="${RUNNER_TEMP:-/tmp}/.omd_cmp_parse.txt"
+          cmp_parse_err="${RUNNER_TEMP:-/tmp}/.omd_cmp_parse.err"
+          if ! gh_api_get "${cmp_ep}" "${cmp_json}" "${cmp_err}"; then
+            diag="$(compact_diag "$(<"${cmp_err}")")"
+            rm -f "${cmp_json}" "${cmp_err}" "${cmp_parse_out}" "${cmp_parse_err}"
+            emit_error "Failed querying ${cmp_ep}: ${diag:-gh api returned no diagnostic}."
+            exit 1
+          fi
+          if ! jq -r '
+            if type != "object" then
+              error("expected top-level JSON object")
+            elif (.status | type) != "string" then
+              error("missing or non-string .status")
+            else
+              .status
+            end
+          ' "${cmp_json}" > "${cmp_parse_out}" 2> "${cmp_parse_err}"; then
+            parse_diag="$(compact_diag "$(<"${cmp_parse_err}")")"
+            rm -f "${cmp_json}" "${cmp_err}" "${cmp_parse_out}" "${cmp_parse_err}"
+            emit_error "Could not parse comparison API response from ${cmp_ep}: ${parse_diag:-jq failed without a diagnostic}."
+            exit 1
+          fi
+          cmp_status="$(<"${cmp_parse_out}")"
+          rm -f "${cmp_json}" "${cmp_err}" "${cmp_parse_out}" "${cmp_parse_err}"
+          if [[ "${cmp_status}" != "identical" && "${cmp_status}" != "behind" ]]; then
+            echo "::error::Helper SHA ${helper_sha} is not merged into" \
+              "${omd_repo}:${def_branch} (compare status=${cmp_status})."
+            exit 1
+          fi
+
+          echo "INFO: Verified ${omd_repo}@${helper_sha} via ${resolved_via} (${cmp_status})."
+          printf 'helper_sha=%s\n' "${helper_sha}" >> "${GITHUB_OUTPUT}"
+
+      # Fetch allowlisted helper script into RUNNER_TEMP via anonymous HTTPS git.
+      - name: Fetch allowlisted omd-ci-workflow summary tool
+        if: >-
+          ${{ github.repository != 'NOAA-EMC/omd-ci-workflow'
+          && env.development_mode_sha_bypass != 'YES' }}
+        shell: bash
+        env:
+          SERVER_URL: ${{ github.server_url }}
+          HELPER_SHA: ${{ steps.resolve-helper.outputs.helper_sha }}
+        run: |
+          # Sparse-fetch verified helper SHA directly into RUNNER_TEMP/omd-ci-workflow.
+          set -euo pipefail
+          omd_dir="${RUNNER_TEMP:-/tmp}/omd-ci-workflow"
+          tool_rel=".github/workflows/tools/linter_nco_consistency_yamllint_summary.py"
+          rm -rf "${omd_dir}"
+          mkdir -p "${omd_dir}"
+
+          omd_url="${SERVER_URL%/}/NOAA-EMC/omd-ci-workflow.git"
+          GIT_TERMINAL_PROMPT=0 git -C "${omd_dir}" init -q
+          GIT_TERMINAL_PROMPT=0 git -C "${omd_dir}" -c protocol.version=2 \
+            fetch --no-tags --depth=1 --filter=blob:none "${omd_url}" "${HELPER_SHA}"
+
+          fetched_sha="$(git -C "${omd_dir}" rev-parse FETCH_HEAD)"
+          if [[ "${fetched_sha,,}" != "${HELPER_SHA,,}" ]]; then
+            echo "::error::Fetched helper SHA (${fetched_sha}) != expected (${HELPER_SHA})."
+            exit 1
+          fi
+          git -C "${omd_dir}" checkout -q FETCH_HEAD -- "${tool_rel}"
+          rm -rf "${omd_dir}/.git"
+
+          if [[ ! -s "${omd_dir}/${tool_rel}" ]]; then
+            echo "::error::Helper script missing after fetch: ${omd_dir}/${tool_rel}"
+            exit 1
+          fi
+
+      # Restore cached Yamllint venv read-only on PRs to prevent cache poisoning.
+      - name: Restore cached Yamllint environment (PR read-only)
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/nco-yamllint-tools
+          key: >-
+            ${{ runner.os }}-nco-yamllint-venv-${{ env.YAMLLINT_VERSION }}-
+            ${{ env.YAMLLINT_SHA256 }}
+
+      # Restore and save verified Yamllint venv on trusted non-PR runs.
+      - name: Cache Yamllint environment (non-PR read-write)
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/nco-yamllint-tools
+          key: >-
+            ${{ runner.os }}-nco-yamllint-venv-${{ env.YAMLLINT_VERSION }}-
+            ${{ env.YAMLLINT_SHA256 }}
+
+      # Verify cached Yamllint venv or install from SHA-256-verified release wheel.
+      - name: Ensure verified Yamllint binary
         shell: bash
         run: |
-          echo "Starting NCO Yamllint CI..." > ci_run.log
-          run_yamllint=1
+          # Enable strict error propagation for wheel verification and venv setup.
+          set -euo pipefail
+          cache_dir="${HOME}/.cache/nco-yamllint-tools"
+          venv_dir="${cache_dir}/venv"
+          wheel_dir="${RUNNER_TEMP:-/tmp}/nco-yl-wheel"
+          for d in "${cache_dir}" "${wheel_dir}"; do
+            if [[ -e "${d}" || -L "${d}" ]] && [[ ! -d "${d}" ]]; then
+              rm -f "${d}"
+            fi
+            mkdir -p "${d}"
+          done
 
-          if echo "$CI_IGNORE" | grep -iq "yamllint"; then
-            run_yamllint=0
-            echo "Globally skipping yamllint" | tee -a ci_run.log
+          cached_bin="${venv_dir}/bin/yamllint"
+          cached_stamp="${cache_dir}/.yamllint.sha256"
+          need_install=1
+          if [[ -x "${cached_bin}" && -f "${cached_stamp}" ]] && \
+             (cd "${cache_dir}" && sha256sum --check --strict ".yamllint.sha256" >/dev/null 2>&1); then
+            ver_out="$("${cached_bin}" --version 2>/dev/null || true)"
+            if [[ "${ver_out}" == "yamllint ${YAMLLINT_VERSION}" ]]; then
+              need_install=0
+            fi
           fi
 
-          if (( run_yamllint == 0 )); then exit 0; fi
-
-          mapfile -d '' yaml_files < <(
-            find -L . -type f \( -iname '*.yml' -o -iname '*.yaml' \) \
-            -not -path '*/\.git/*' -print0 | sort -zu
-          )
-
-          if (( ${#yaml_files[@]} == 0 )); then
-            echo "No YAML files found to check. Exiting gracefully." | tee -a ci_run.log
-            exit 0
+          if (( need_install == 1 )); then
+            rm -rf "${venv_dir}" "${cached_stamp}"
+            whl_name="yamllint-${YAMLLINT_VERSION}-py3-none-any.whl"
+            whl_path="${wheel_dir}/${whl_name}"
+            whl_url="https://github.com/adrienverge/yamllint/releases/download"
+            whl_url="${whl_url}/v${YAMLLINT_VERSION}/${whl_name}"
+            curl -fsSL --retry 3 "${whl_url}" -o "${whl_path}"
+            printf '%s  %s\n' "${YAMLLINT_SHA256}" "${whl_path}" | sha256sum --check --strict
+            python3 -m venv "${venv_dir}"
+            "${venv_dir}/bin/pip" install --quiet --no-cache-dir "${whl_path}"
+            (cd "${cache_dir}" && sha256sum "venv/bin/yamllint" > ".yamllint.sha256")
           fi
 
-          # 1. Pre-parse exclusion list into memory once outside the loop
-          EXCLUDE_FILE=".github/workflows/exclude_file_list_Yamllint.lst"
-          exclude_dir_patterns=()
-          exclude_file_patterns=()
+          rm -rf "${wheel_dir}"
+          printf '%s\n' "${venv_dir}/bin" >> "${GITHUB_PATH}"
 
-          if [[ -f "$EXCLUDE_FILE" ]]; then
-            while IFS= read -r pattern || [[ -n "$pattern" ]]; do
-              pattern="${pattern%$'\r'}"
-              pattern="${pattern#"${pattern%%[![:space:]]*}"}"
-              pattern="${pattern%"${pattern##*[![:space:]]}"}"
-              [[ -z "$pattern" || "$pattern" == \#* ]] && continue
+      # Run input validation, stateless symlink/candidate streams, and batched Yamllint.
+      - name: Check YAML files and write centralized ci_artifact
+        id: yamllint-check
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO_FULL: ${{ github.repository }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          EXCLUDE_FILE_INPUT: ${{ inputs.exclude_file }}
+          DEV_SHA_BYPASS: ${{ env.development_mode_sha_bypass }}
+        run: |
+          # Keep undefined-variable and pipeline checks strict while capturing tool codes.
+          set -uo pipefail
+          out_dir="${RUNNER_TEMP:-/tmp}/ci_artifact"
+          if [[ -e "${out_dir}" || -L "${out_dir}" ]] && [[ ! -d "${out_dir}" ]]; then
+            rm -f "${out_dir}"
+          fi
+          mkdir -p "${out_dir}"
 
-              norm_pattern="${pattern#./}"
-              if [[ "$norm_pattern" == *"/*" ]]; then
-                exclude_dir_patterns+=("${norm_pattern%"/*"}")
-              elif [[ "$norm_pattern" == *"/" ]]; then
-                exclude_dir_patterns+=("${norm_pattern%"/"}")
-              elif [[ -d "$norm_pattern" ]]; then
-                exclude_dir_patterns+=("$norm_pattern")
-              else
-                exclude_file_patterns+=("$norm_pattern")
+          # Initialize centralized log, skip audit files, and Checkstyle XML output.
+          ci_log="${out_dir}/ci_artifact_yamllint.log"
+          excl_log="${out_dir}/excluded_files_from_list.txt"
+          skip_log="${out_dir}/inline_skipped_directives.txt"
+          xml_out="${out_dir}/yamllint.checkstyle.xml"
+          xml_body="${RUNNER_TEMP:-/tmp}/.yamllint.body"
+          yl_cfg="${RUNNER_TEMP:-/tmp}/.nco_yamllint_config.yml"
+          : > "${ci_log}"
+          : > "${excl_log}"
+          : > "${skip_log}"
+          : > "${xml_body}"
+          printf '<?xml version="1.0" encoding="UTF-8"?><checkstyle version="4.3"></checkstyle>\n' > "${xml_out}"
+
+          # Check if string contains ASCII control bytes in C locale without forking.
+          has_cntrl() {
+            local LC_ALL=C s="$1"
+            [[ "${s}" == *[[:cntrl:]]* ]]
+          }
+
+          # Zero-fork logger stripping CR/LF/control bytes to prevent log injection.
+          log_msg() {
+            local LC_ALL=C s="$1"
+            s="${s//$'\r'/}"
+            s="${s//$'\n'/ }"
+            s="${s//$'\t'/ }"
+            s="${s//[[:cntrl:]]/?}"
+            printf '%s\n' "${s}"
+            printf '%s\n' "${s}" >> "${ci_log}"
+          }
+
+          # Zero-fork XML 1.0 attribute escaper via nameref (no subshell per field).
+          xml_escape() {
+            local -n out_ref="$1"
+            local LC_ALL=C s="$2"
+            s="${s//$'\r'/}"
+            s="${s//$'\n'/ }"
+            s="${s//$'\t'/ }"
+            s="${s//[[:cntrl:]]/?}"
+            s="${s//&/&amp;}"
+            s="${s//</&lt;}"
+            s="${s//>/&gt;}"
+            s="${s//\"/&quot;}"
+            s="${s//\'/&apos;}"
+            out_ref="${s}"
+          }
+
+          # Append structured Checkstyle v4.3 finding to yamllint XML body.
+          add_finding() {
+            local ef="" el="" ec="" es="" er="" em=""
+            xml_escape ef "$1"
+            xml_escape el "$2"
+            xml_escape ec "$3"
+            xml_escape es "$4"
+            xml_escape er "$5"
+            xml_escape em "$6"
+            printf '  <file name="%s"><error line="%s" column="%s" ' \
+              "${ef}" "${el}" "${ec}" >> "${xml_body}"
+            printf 'severity="%s" message="%s" source="%s"/></file>\n' \
+              "${es}" "${em}" "${er}" >> "${xml_body}"
+          }
+
+          # Assemble final yamllint.checkstyle.xml and remove temporary files.
+          finalize_xml() {
+            {
+              printf '<?xml version="1.0" encoding="UTF-8"?>\n'
+              printf '<checkstyle version="4.3">\n'
+              cat "${xml_body}"
+              printf '</checkstyle>\n'
+            } > "${xml_out}"
+            rm -f "${xml_body}" "${yl_cfg}"
+          }
+
+          # Validate relative path safety (rejects absolute, .., \, control, and .git).
+          is_safe_rel_path() {
+            local LC_ALL=C p="${1#./}"
+            p="${p%/}"
+            [[ -n "${p}" && "${p}" != "." && "${p}" != /* && "${p}" != *\\* ]] || return 1
+            [[ "${p}" != *[[:cntrl:]]* ]] || return 1
+            [[ "${p}" != ".." && "${p}" != "../"* && "${p}" != *"/.." && "${p}" != *"/../"* ]] || return 1
+            [[ "${p}" != ".git" && "${p}" != ".git/"* && "${p}" != *"/.git" && "${p}" != *"/.git/"* ]] || return 1
+            return 0
+          }
+
+          # Emit line-1 trigger audit header.
+          wf_name="${GITHUB_WORKFLOW:-NCO_Consistency_Yamllint}"
+          wf_sha="${GITHUB_SHA:-unknown}"
+          log_msg "EVENT_CONTEXT: event=${EVENT_NAME} | workflow=${wf_name} | sha=${wf_sha}"
+
+          # Resolve canonical workspace root.
+          ws_root="$(realpath -e "${GITHUB_WORKSPACE:-$(pwd)}" 2>/dev/null || true)"
+          if [[ -z "${ws_root}" ]]; then
+            log_msg "FAIL (workspace_root): unable to resolve GITHUB_WORKSPACE"
+            add_finding "." "1" "1" "error" "NCO.workspace_root" "Unable to resolve GITHUB_WORKSPACE"
+            finalize_xml
+            log_msg "SUMMARY: yamllint-check exiting with status 1"
+            exit 1
+          fi
+
+          # Fail closed if trusted Python summary helper tool is missing or unreadable.
+          tool_rel=".github/workflows/tools/linter_nco_consistency_yamllint_summary.py"
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
+                "${DEV_SHA_BYPASS:-}" == "YES" ]]; then
+            if [[ "${DEV_SHA_BYPASS:-}" == "YES" && \
+                  "${REPO_FULL}" != "NOAA-EMC/omd-ci-workflow" ]]; then
+              log_msg "WARNING (dev_mode): development_mode_sha_bypass=YES; using local ${tool_rel}"
+            fi
+            if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+              tool_py="${RUNNER_TEMP:-/tmp}/trusted_base/${tool_rel}"
+              if [[ ! -f "${tool_py}" && "${PR_HEAD_REPO}" == "${REPO_FULL}" ]]; then
+                tool_py="${ws_root}/${tool_rel}"
               fi
-            done < "$EXCLUDE_FILE"
+            else
+              tool_py="${ws_root}/${tool_rel}"
+            fi
+          else
+            tool_py="${RUNNER_TEMP:-/tmp}/omd-ci-workflow/${tool_rel}"
+          fi
+          if [[ ! -f "${tool_py}" || ! -r "${tool_py}" ]]; then
+            log_msg "FAIL (missing_summary_tool): helper script not found at ${tool_py}"
+            add_finding "${tool_rel}" "1" "1" "error" "NCO.missing_summary_tool" \
+              "Required summary helper script is missing or unreadable"
+            finalize_xml
+            log_msg "SUMMARY: yamllint-check exiting with status 1"
+            exit 1
+          fi
+
+          # Require the configured exclusion manifest, including the default path.
+          default_excl_rel=".github/workflows/exclude_file_list_Yamllint.lst"
+          excl_rel="${EXCLUDE_FILE_INPUT:-${default_excl_rel}}"
+          norm_excl_rel="${excl_rel#./}"
+          if ! is_safe_rel_path "${norm_excl_rel}"; then
+            log_msg "FAIL (invalid_exclude_path): unsafe exclude_file input (${excl_rel})"
+            add_finding "${excl_rel}" "1" "1" "error" "NCO.invalid_exclude_path" \
+              "Unsafe exclude_file path parameter"
+            finalize_xml
+            log_msg "SUMMARY: yamllint-check exiting with status 1"
+            exit 1
+          fi
+
+          if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+            policy_label="trusted_base"
+            policy_root="$(realpath -e "${RUNNER_TEMP:-/tmp}/trusted_base" 2>/dev/null || true)"
+          else
+            policy_label="workspace"
+            policy_root="${ws_root}"
+          fi
+          if [[ -z "${policy_root}" ]]; then
+            log_msg "FAIL (policy_root): unable to resolve ${policy_label} policy directory"
+            add_finding "${norm_excl_rel}" "1" "1" "error" "NCO.policy_root" \
+              "Unable to resolve ${policy_label} policy directory"
+            finalize_xml
+            log_msg "SUMMARY: yamllint-check exiting with status 1"
+            exit 1
+          fi
+
+          cand_excl="${policy_root}/${norm_excl_rel}"
+          real_excl=""
+          if [[ -e "${cand_excl}" || -L "${cand_excl}" ]]; then
+            real_excl="$(realpath -e -- "${cand_excl}" 2>/dev/null || true)"
+            if [[ -z "${real_excl}" || "${real_excl}" != "${policy_root}/"* || \
+                  ! -f "${real_excl}" || ! -r "${real_excl}" ]]; then
+              log_msg "FAIL (invalid_exclude_file): unsafe or unreadable ${norm_excl_rel}"
+              add_finding "${norm_excl_rel}" "1" "1" "error" "NCO.invalid_exclude_file" \
+                "Exclusion file is unreadable, not a regular file, or escapes policy root"
+              finalize_xml
+              log_msg "SUMMARY: yamllint-check exiting with status 1"
+              exit 1
+            fi
+            log_msg "POLICY_SOURCE: ${policy_label} (${norm_excl_rel})"
+          else
+            log_msg "FAIL (missing_exclude_file): required exclude_file not found (${norm_excl_rel})"
+            add_finding "${norm_excl_rel}" "1" "1" "error" "NCO.missing_exclude_file" \
+              "Required exclude_file was not found (${norm_excl_rel})"
+            finalize_xml
+            log_msg "SUMMARY: yamllint-check exiting with status 1"
+            exit 1
+          fi
+
+          # Evaluate global check overrides (trusted branch directives vs maintainer PR labels).
+          run_yamllint=1
+          if [[ "${EVENT_NAME}" == "push" || "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            ci_pfx='(^|[[:space:]#])(ci[-_]ignore|ci[-_]skip)[[:space:]]*[:=][[:space:]]*[^#]*'
+            if printf '%s\n' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}yamllint"; then
+              run_yamllint=0
+              log_msg "GLOBAL_SKIP: yamllint | REASON: trusted commit directive"
+            fi
+          else
+            label_lines="$(printf '%s' "${PR_LABELS}" | tr ',' '\n')"
+            if printf '%s\n' "${label_lines}" | grep -ixq -- "ci-override:yamllint"; then
+              run_yamllint=0
+              log_msg "GLOBAL_SKIP: yamllint | REASON: maintainer label ci-override:yamllint"
+            fi
           fi
 
           failed=0
-          # 2. Iterate and check files using in-memory arrays
-          for file in "${yaml_files[@]}"; do
-            norm_file="${file#./}"
-            excluded=0
 
-            for dir_p in "${exclude_dir_patterns[@]}"; do
-              if [[ "$norm_file" == "$dir_p"/* ]]; then
-                excluded=1
-                break
-              fi
-            done
+          # Common VCS/virtualenv/cache directories pruned early across all scans.
+          base_prune_dirs=(
+            '.git' '.venv' 'venv' 'node_modules' '__pycache__'
+            '.pytest_cache' '.mypy_cache' '.tox'
+          )
+          sym_prune_args=( -type d \( -path './.git' )
+          for bd in "${base_prune_dirs[@]:1}"; do
+            sym_prune_args+=( -o -path "./${bd}" -o -path "*/${bd}" )
+          done
+          sym_prune_args+=( \) )
 
-            if [[ "$excluded" -eq 0 ]]; then
-              for file_p in "${exclude_file_patterns[@]}"; do
-                if [[ "$norm_file" == "$file_p" ]]; then
-                  excluded=1
-                  break
-                fi
-              done
-            fi
-
-            if [[ "$excluded" -eq 1 ]]; then
-              echo "Skipping excluded file: $norm_file" | tee -a ci_run.log
+          # Stateless workspace symlink scan (retains zero symlink paths in Bash memory).
+          sym_rc_file="${RUNNER_TEMP:-/tmp}/.nco_sym_rc"
+          printf '0\n' > "${sym_rc_file}"
+          while IFS= read -r -d '' sym_path; do
+            norm_sym="${sym_path#./}"
+            if has_cntrl "${norm_sym}"; then
+              log_msg "FAIL (security_filename): symlink contains control characters (${norm_sym})"
+              add_finding "${norm_sym}" "1" "1" "error" "NCO.security_filename" \
+                "Symlink filename contains forbidden control characters"
+              failed=1
               continue
             fi
-
-            if grep -iq '^[[:space:]]*#[[:space:]]*ci-ignore:.*yamllint' "$file"; then
-              echo "Skipping $file (inline ci-ignore found)" | tee -a ci_run.log
-              continue
-            fi
-
-            echo "Checking $file" | tee -a ci_run.log
-            if ! yamllint -d "{extends: default, rules: {line-length: {max: 120}}}" "$file" >> ci_run.log 2>&1; then
+            sym_resolved="$(realpath -m -- "${sym_path}" 2>/dev/null || true)"
+            if [[ -z "${sym_resolved}" || \
+                  ( "${sym_resolved}" != "${ws_root}" && "${sym_resolved}" != "${ws_root}/"* ) ]]; then
+              log_msg "SKIPPED_FILE: ${norm_sym} | REASON: security_symlink_outside_workspace"
+              log_msg "FAIL (security_symlink): ${norm_sym} points outside workspace"
+              add_finding "${norm_sym}" "1" "1" "error" "NCO.security_symlink" \
+                "Symlink points outside workspace"
               failed=1
             fi
+          done < <(
+            find . "${sym_prune_args[@]}" -prune -o -type l -print0 || printf '%s\n' "$?" > "${sym_rc_file}"
+          )
+          find_sym_rc="$(<"${sym_rc_file}")"
+          rm -f "${sym_rc_file}"
+          if (( find_sym_rc != 0 )); then
+            log_msg "FAIL (find_symlinks): workspace symlink scan exited with ${find_sym_rc}"
+            add_finding "." "1" "1" "error" "NCO.find_symlinks" "Workspace symlink scan failed"
+            finalize_xml
+            log_msg "SUMMARY: yamllint-check exiting with status 1"
+            exit 1
+          fi
+
+          # Load customer exclusion manifest into prune dirs and exact-file map.
+          declare -a exclude_dirs=()
+          declare -A exclude_file_map=()
+          while IFS= read -r raw_pat || [[ -n "${raw_pat}" ]]; do
+            pat="${raw_pat%$'\r'}"
+            pat="${pat#"${pat%%[![:space:]]*}"}"
+            pat="${pat%"${pat##*[![:space:]]}"}"
+            [[ -z "${pat}" || "${pat}" == \#* ]] && continue
+            printf '%s\n' "${pat}" >> "${excl_log}"
+            log_msg "EXCLUDED_RULE: ${pat}"
+            norm_pat="${pat#./}"
+            if [[ "${norm_pat}" == *"/*" ]]; then
+              exclude_dirs+=("${norm_pat%"/*"}")
+            elif [[ "${norm_pat}" == *"/" ]]; then
+              exclude_dirs+=("${norm_pat%"/"}")
+            elif [[ -d "${ws_root}/${norm_pat}" ]]; then
+              exclude_dirs+=("${norm_pat}")
+            else
+              exclude_file_map["${norm_pat}"]="${pat}"
+            fi
+          done < "${real_excl}"
+
+          # Write defect-first, zero-bikeshedding yamllint configuration.
+          cat <<'EOF' > "${yl_cfg}"
+          extends: default
+          rules:
+            key-duplicates:
+              forbid-duplicated-merge-keys: true
+            truthy:
+              level: error
+              check-keys: true
+              allowed-values: ['true', 'false']
+            octal-values:
+              forbid-implicit-octal: true
+              forbid-explicit-octal: true
+            anchors:
+              forbid-undeclared-aliases: true
+              forbid-duplicated-anchors: true
+            indentation:
+              spaces: consistent
+              indent-sequences: whatever
+            new-lines:
+              type: unix
+            line-length: disable
+            empty-lines: disable
+            new-line-at-end-of-file: disable
+            trailing-spaces: disable
+            document-start: disable
+            document-end: disable
+            comments: disable
+            comments-indentation: disable
+            braces: disable
+            brackets: disable
+            colons: disable
+            commas: disable
+            hyphens: disable
+          EOF
+
+          batch_limit="${YAMLLINT_BATCH_SIZE:-200}"
+          declare -a yl_batch=()
+          yl_any_fail=0
+
+          # Flush a bounded batch of YAML files through yamllint -f parsable into Checkstyle XML.
+          run_yamllint_batch() {
+            (( ${#yl_batch[@]} > 0 )) || return 0
+            local b_rc=0
+            local b_out="${RUNNER_TEMP:-/tmp}/.yl_batch.out"
+            local b_err="${RUNNER_TEMP:-/tmp}/.yl_batch.stderr"
+            : > "${b_out}"
+            : > "${b_err}"
+            yamllint --strict -c "${yl_cfg}" -f parsable "${yl_batch[@]}" \
+              > "${b_out}" 2> "${b_err}" || b_rc=$?
+            if [[ -s "${b_err}" ]]; then
+              log_msg "WARNING (tool_stderr): source=yamllint | $(tr '\n' ' ' < "${b_err}")"
+            fi
+            local parsed_any=0
+            while IFS= read -r yline || [[ -n "${yline}" ]]; do
+              [[ -z "${yline}" ]] && continue
+              if [[ "${yline}" =~ ^(.+):([0-9]+):([0-9]+):[[:space:]]+\[(error|warning)\][[:space:]]+(.+)$ ]]; then
+                local fpath="${BASH_REMATCH[1]#./}"
+                local lnum="${BASH_REMATCH[2]}"
+                local cnum="${BASH_REMATCH[3]}"
+                local sev="${BASH_REMATCH[4]}"
+                local rest="${BASH_REMATCH[5]}"
+                local rule="syntax"
+                local msg="${rest}"
+                if [[ "${rest}" =~ ^(.*)[[:space:]]+\(([a-z0-9-]+)\)$ ]]; then
+                  msg="${BASH_REMATCH[1]}"
+                  rule="${BASH_REMATCH[2]}"
+                fi
+                add_finding "${fpath}" "${lnum}" "${cnum}" "${sev}" "yamllint.${rule}" "${msg}"
+                log_msg "FAIL (yamllint): ${fpath}:${lnum}:${cnum} [${sev}] (${rule}) ${msg}"
+                parsed_any=1
+              else
+                log_msg "WARNING (tool_stderr): source=yamllint_unparsed | ${yline}"
+              fi
+            done < "${b_out}"
+            if (( b_rc != 0 && parsed_any == 0 )); then
+              add_finding "yamllint" "1" "1" "error" "NCO.yamllint_exec" \
+                "Yamllint exited (${b_rc}) without parsable findings"
+              log_msg "FAIL (yamllint_exec): yamllint exited (${b_rc}) without parsable findings"
+            fi
+            rm -f "${b_out}" "${b_err}"
+            if (( b_rc != 0 )); then
+              yl_any_fail="${b_rc}"
+              failed=1
+            fi
+            yl_batch=()
+          }
+
+          # Build directory-scoped find -prune arguments and sort YAML candidates on disk.
+          prune_args=( "${sym_prune_args[@]:0:${#sym_prune_args[@]}-1}" )
+          for d in "${exclude_dirs[@]}"; do
+            prune_args+=( -o -path "./${d}" )
           done
+          prune_args+=( \) )
 
-          echo "Log file saved to ci_run.log"
-          cat ci_run.log >> "$GITHUB_STEP_SUMMARY"
-          exit "$failed"
+          cand_raw="${RUNNER_TEMP:-/tmp}/.nco_yaml_candidates.raw"
+          cand_sorted="${RUNNER_TEMP:-/tmp}/.nco_yaml_candidates.sorted"
+          find_cand_rc=0
+          find . "${prune_args[@]}" -prune -o \( -type f -o -type l \) \
+            \( -iname '*.yml' -o -iname '*.yaml' \) \
+            -print0 > "${cand_raw}" || find_cand_rc=$?
+          if (( find_cand_rc != 0 )); then
+            rm -f "${cand_raw}" "${cand_sorted}"
+            log_msg "FAIL (find_candidates): YAML file discovery exited with ${find_cand_rc}"
+            add_finding "." "1" "1" "error" "NCO.find_candidates" "YAML file discovery failed"
+            finalize_xml
+            log_msg "SUMMARY: yamllint-check exiting with status 1"
+            exit 1
+          fi
+          LC_ALL=C sort -zu "${cand_raw}" > "${cand_sorted}"
+          sort_cand_rc=$?
+          rm -f "${cand_raw}"
+          if (( sort_cand_rc != 0 )); then
+            rm -f "${cand_sorted}"
+            log_msg "FAIL (sort_candidates): YAML path sorting exited with ${sort_cand_rc}"
+            add_finding "." "1" "1" "error" "NCO.sort_candidates" \
+              "YAML path sorting failed (exit ${sort_cand_rc})"
+            finalize_xml
+            log_msg "SUMMARY: yamllint-check exiting with status 1"
+            exit 1
+          fi
 
-      - name: Upload Logs
-        if: always()
-        uses: actions/upload-artifact@v4
+          # Stream YAML candidates from disk; memory scales only with .lst rules + batch.
+          eligible_target_files=0
+          while IFS= read -r -d '' file; do
+            norm_file="${file#./}"
+
+            # Skip symlinks already failed in Pass 1 using stateless realpath check.
+            if [[ -L "${file}" ]]; then
+              has_cntrl "${norm_file}" && continue
+              sym_chk="$(realpath -m -- "${file}" 2>/dev/null || true)"
+              if [[ -z "${sym_chk}" || \
+                    ( "${sym_chk}" != "${ws_root}" && "${sym_chk}" != "${ws_root}/"* ) ]]; then
+                continue
+              fi
+            elif has_cntrl "${norm_file}"; then
+              log_msg "FAIL (security_filename): path contains control characters (${norm_file})"
+              add_finding "${norm_file}" "1" "1" "error" "NCO.security_filename" \
+                "Filename contains forbidden control characters"
+              failed=1
+              continue
+            fi
+
+            if [[ -n "${exclude_file_map[${norm_file}]+x}" ]]; then
+              matched_rule="${exclude_file_map[${norm_file}]}"
+              printf 'MATCHED_FILE: %s (pattern: %s)\n' "${norm_file}" "${matched_rule}" >> "${excl_log}"
+              log_msg "SKIPPED_FILE: ${norm_file} | REASON: exclude_file_list (${matched_rule})"
+              continue
+            fi
+
+            if [[ -L "${file}" ]]; then
+              real_target="$(realpath -e -- "${file}" 2>/dev/null || true)"
+              if [[ -z "${real_target}" ]]; then
+                log_msg "SKIPPED_FILE: ${norm_file} | REASON: broken_symlink_inside_workspace"
+                continue
+              fi
+              [[ -f "${real_target}" ]] || continue
+              rel_target="${real_target#"${ws_root}/"}"
+              target_excl=0
+              if [[ -n "${exclude_file_map[${rel_target}]+x}" ]]; then
+                target_excl=1
+              else
+                for d in "${exclude_dirs[@]}"; do
+                  if [[ "${rel_target}" == "${d}"/* ]]; then
+                    target_excl=1
+                    break
+                  fi
+                done
+              fi
+              if (( target_excl == 1 )); then
+                log_msg "SKIPPED_FILE: ${norm_file} | REASON: symlink_target_excluded (${rel_target})"
+                continue
+              fi
+            fi
+
+            # Reject binary files masquerading with .yml/.yaml extensions.
+            if ! grep -Iq . "${file}" 2>/dev/null && [[ -s "${file}" ]]; then
+              log_msg "SKIPPED_FILE: ${norm_file} | REASON: binary_file"
+              continue
+            fi
+            eligible_target_files=$((eligible_target_files + 1))
+
+            # Extract inline skip directives (# ci-ignore, # ci-skip, # yamllint disable).
+            awk_rc=0
+            awk_out="$(awk '
+              BEGIN { skip_all=0; skip_yl=0; }
+              {
+                line = $0; sub(/\r$/, "", line);
+                if (line ~ /^[[:space:]]*#[[:space:]]*(ci-ignore|ci-skip|yamllint[[:space:]]+disable)([[:space:]:=]|$)/) {
+                  trimmed = line; sub(/^[[:space:]]+/, "", trimmed);
+                  printf "SKIP_LINE\037%d\037%s\n", NR, trimmed;
+                  low = tolower(trimmed);
+                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*all([[:space:],]|$)/) skip_all = 1;
+                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*yamllint/) skip_yl = 1;
+                }
+              }
+              END {
+                printf "META\037%d\037%d\n", skip_all, skip_yl;
+              }
+            ' "${file}")" || awk_rc=$?
+            if (( awk_rc != 0 )); then
+              log_msg "FAIL (awk_scan): failed reading ${norm_file} (exit ${awk_rc})"
+              add_finding "${norm_file}" "1" "1" "error" "NCO.awk_scan" \
+                "Failed scanning YAML skip directives (awk exit ${awk_rc})"
+              failed=1
+              continue
+            fi
+
+            skip_all=0
+            skip_yl=0
+            declare -a file_skip_lines=()
+            while IFS=$'\x1f' read -r tag col1 col2; do
+              if [[ "${tag}" == "SKIP_LINE" ]]; then
+                file_skip_lines+=("${col1}:${col2}")
+              elif [[ "${tag}" == "META" ]]; then
+                skip_all="${col1}"
+                skip_yl="${col2}"
+              fi
+            done <<< "${awk_out}"
+
+            for sl in "${file_skip_lines[@]}"; do
+              sl_num="${sl%%:*}"
+              sl_txt="${sl#*:}"
+              printf '%s:%s:%s\n' "${norm_file}" "${sl_num}" "${sl_txt}" >> "${skip_log}"
+              log_msg "SKIPPED_LINE: ${norm_file}:${sl_num} | DIRECTIVE: ${sl_txt}"
+            done
+
+            if (( skip_all == 1 )); then
+              log_msg "SKIPPED_FILE: ${norm_file} | REASON: inline_skip_all"
+              continue
+            fi
+
+            if (( run_yamllint == 1 && skip_yl == 0 )); then
+              yl_batch+=("${file}")
+              if (( ${#yl_batch[@]} >= batch_limit )); then
+                run_yamllint_batch
+              fi
+              log_msg "CHECKED_FILE: ${norm_file} | CHECKS: yamllint"
+            else
+              log_msg "SKIPPED_CHECK: ${norm_file} | CHECK: yamllint"
+            fi
+          done < "${cand_sorted}"
+          rm -f "${cand_sorted}"
+
+          if (( eligible_target_files == 0 )); then
+            log_msg "NO_TARGETS: No eligible YAML target files remained after selection and exclusions; checks were skipped"
+          fi
+
+          # Flush remaining YAML files in final batch and assemble Checkstyle XML.
+          run_yamllint_batch
+          if (( yl_any_fail != 0 )); then
+            log_msg "FAIL (yamllint): yamllint exited with code ${yl_any_fail}"
+          fi
+
+          finalize_xml
+          log_msg "SUMMARY: yamllint-check exiting with status ${failed}"
+          exit "${failed}"
+
+      # Optionally mirror regular ci_artifact files into a validated workspace subpath.
+      - name: Mirror ci_artifact into workspace folder
+        id: mirror-artifact
+        if: >-
+          ${{ !cancelled() && inputs.workspace_artifact_dir != ''
+          && (steps.yamllint-check.outcome == 'success'
+          || steps.yamllint-check.outcome == 'failure') }}
+        shell: bash
+        env:
+          MIRROR_DIR: ${{ inputs.workspace_artifact_dir }}
+        run: |
+          # Enable strict error propagation for workspace containment checks.
+          set -euo pipefail
+          src_dir="${RUNNER_TEMP:-/tmp}/ci_artifact"
+          ci_log="${src_dir}/ci_artifact_yamllint.log"
+          [[ -d "${src_dir}" ]] || exit 0
+          rel_dir="${MIRROR_DIR#./}"
+          rel_dir="${rel_dir%/}"
+          if [[ -z "${rel_dir}" || "${rel_dir}" == "." || \
+                "${rel_dir}" == /* || "${rel_dir}" == *\\* ]]; then
+            echo "::error::workspace_artifact_dir must be a safe relative path."
+            exit 1
+          fi
+          if [[ "${rel_dir}" == ".." || "${rel_dir}" == "../"* || \
+                "${rel_dir}" == *"/.." || "${rel_dir}" == *"/../"* ]]; then
+            echo "::error::workspace_artifact_dir cannot contain '..'."
+            exit 1
+          fi
+          if [[ "${rel_dir}" == ".git" || "${rel_dir}" == ".git/"* || \
+                "${rel_dir}" == *"/.git" || "${rel_dir}" == *"/.git/"* ]]; then
+            echo "::error::workspace_artifact_dir cannot target .git."
+            exit 1
+          fi
+          ws_root="$(realpath -e "${GITHUB_WORKSPACE:-$(pwd)}")"
+          target_dir="$(realpath -m -- "${ws_root}/${rel_dir}")"
+          if [[ "${target_dir}" != "${ws_root}/"* ]]; then
+            echo "::error::workspace_artifact_dir escapes GITHUB_WORKSPACE."
+            exit 1
+          fi
+          if [[ -e "${target_dir}" || -L "${target_dir}" ]] && [[ ! -d "${target_dir}" ]]; then
+            rm -f "${target_dir}"
+          fi
+          mkdir -p "${target_dir}"
+          real_target="$(realpath -e -- "${target_dir}")"
+          if [[ "${real_target}" != "${ws_root}/"* ]]; then
+            echo "::error::resolved mirror directory escapes workspace."
+            exit 1
+          fi
+          if [[ -f "${ci_log}" ]]; then
+            printf 'MIRRORED_ARTIFACT: %s\n' "${rel_dir}"
+            printf 'MIRRORED_ARTIFACT: %s\n' "${rel_dir}" >> "${ci_log}"
+          fi
+          find "${src_dir}" -maxdepth 1 -type f -exec cp -f -- {} "${real_target}/" \;
+
+      # Render sanitized GitHub Step Summary when yamllint-check executed.
+      - name: Write GitHub Step Summary
+        if: >-
+          ${{ !cancelled() && (steps.yamllint-check.outcome == 'success'
+          || steps.yamllint-check.outcome == 'failure') }}
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REPO_FULL: ${{ github.repository }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          DEV_SHA_BYPASS: ${{ env.development_mode_sha_bypass }}
+        run: |
+          # Enable strict error checking so missing helper tools fail the job.
+          set -euo pipefail
+          art_dir="${RUNNER_TEMP:-/tmp}/ci_artifact"
+          ci_log="${art_dir}/ci_artifact_yamllint.log"
+          summary_md="${RUNNER_TEMP:-/tmp}/yamllint_step_summary.md"
+          tool_rel=".github/workflows/tools/linter_nco_consistency_yamllint_summary.py"
+
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
+                "${DEV_SHA_BYPASS:-}" == "YES" ]]; then
+            if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+              tool_py="${RUNNER_TEMP:-/tmp}/trusted_base/${tool_rel}"
+              if [[ ! -f "${tool_py}" && "${PR_HEAD_REPO}" == "${REPO_FULL}" ]]; then
+                tool_py="${GITHUB_WORKSPACE:-$(pwd)}/${tool_rel}"
+              fi
+            else
+              tool_py="${GITHUB_WORKSPACE:-$(pwd)}/${tool_rel}"
+            fi
+          else
+            tool_py="${RUNNER_TEMP:-/tmp}/omd-ci-workflow/${tool_rel}"
+          fi
+
+          if [[ ! -f "${tool_py}" || ! -r "${tool_py}" ]]; then
+            {
+              echo "## NCO Consistency Yamllint Analysis"
+              echo ""
+              echo ":x: **Execution Failure:** Summary helper tool not found."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::error::Required helper tool missing: ${tool_py}"
+            exit 1
+          fi
+
+          if [[ ! -s "${ci_log}" ]]; then
+            {
+              echo "## NCO Consistency Yamllint Analysis"
+              echo ""
+              echo ":x: **Execution Failure:** Centralized log was not generated."
+            } >> "${GITHUB_STEP_SUMMARY}"
+            echo "::error::Centralized log missing or empty: ${ci_log}"
+            exit 1
+          fi
+
+          py_rc=0
+          python3 "${tool_py}" "${art_dir}" "${summary_md}" >/dev/null || py_rc=$?
+          if [[ -f "${summary_md}" ]]; then
+            cat "${summary_md}" >> "${GITHUB_STEP_SUMMARY}"
+          fi
+          if (( py_rc != 0 )); then
+            echo "::error::Summary generator exited with code ${py_rc}."
+            exit "${py_rc}"
+          fi
+
+      # Surface a clear Step Summary note if the job failed during setup before yamllint-check.
+      - name: Write Pre-Check Failure Summary
+        if: ${{ failure() && !cancelled() && steps.yamllint-check.outcome == 'skipped' }}
+        shell: bash
+        run: |
+          {
+            echo "## NCO Consistency Yamllint Analysis"
+            echo ""
+            echo ":x: **Setup Failure:** Workflow aborted before YAML linting ran. Inspect the failed setup step above."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      # Upload read-only downloadable ci_artifact_yamllint archive for 14 days.
+      - name: Upload downloadable ci_artifact
+        if: >-
+          ${{ !cancelled() && (steps.yamllint-check.outcome == 'success'
+          || steps.yamllint-check.outcome == 'failure') }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: yamllint-logs
-          path: ci_run.log
+          name: ${{ inputs.artifact_name || 'ci_artifact_yamllint' }}
+          path: ${{ runner.temp }}/ci_artifact
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 6
