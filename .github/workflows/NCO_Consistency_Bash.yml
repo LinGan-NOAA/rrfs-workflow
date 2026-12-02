@@ -1301,4 +1301,4 @@ jobs:
           path: ${{ runner.temp }}/ci_artifact
           if-no-files-found: error
           include-hidden-files: false
-          retention-days: 14
+          retention-days: 6
