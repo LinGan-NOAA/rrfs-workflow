@@ -66,7 +66,7 @@ concurrency:
     github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Define pinned ShellCheck version, SHA-256 archive digest, and standalone pin.
+# Define pinned ShellCheck version, SHA-256 archive digest, standalone pin, and dev bypass.
 env:
   SHELLCHECK_VERSION: "0.10.0"
   SHELLCHECK_SHA256: "6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87"
@@ -75,7 +75,7 @@ env:
   PINNED_OMD_CI_SHA: ""
   # Development-only bypass: set to "YES" to use local summary helper in cloned repos.
   # Defaults to OFF if set to "NO", empty, or omitted from this workflow file.
-  development_mode_sha_bypass: "YES"
+  development_mode_sha_bypass: "NO"
   NODE_OPTIONS: "--no-deprecation"
 
 jobs:

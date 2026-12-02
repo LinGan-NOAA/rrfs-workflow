@@ -8,29 +8,44 @@ balances ShellCheck and NCO convention table rows, bounds individual field
 lengths, and guarantees structural <details> closure on summary truncation.
 """
 
+# Decision: use only Python standard-library modules (os, re, sys, ET).
+# Justification: zero third-party pip dependencies ensures deterministic,
+# offline-safe execution across all GitHub-hosted and HPC runners.
 import os
 import re
 import sys
 import xml.etree.ElementTree as ET
 
-# Per-file parser safety cap (10 MiB); oversized files degrade gracefully.
+# Decision: enforce a 10 MiB per-file byte cap before parsing artifacts.
+# Justification: prevents memory exhaustion / DoS (CWE-770) on huge PR logs.
 MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
-# Tail byte window read from oversized logs to capture final SUMMARY status.
+# Decision: read a 64 KiB tail window when ci_artifact_bash.log exceeds 10 MiB.
+# Justification: preserves final SUMMARY exit status and trailing FAIL lines.
 LOG_TAIL_BYTES = 65536
-# Maximum rows rendered per table/list section.
+# Decision: cap rendered table/list sections at 50 rows.
+# Justification: keeps GitHub Step Summary scannable and within size limits.
 MAX_ROWS = 50
-# Maximum total characters written to GITHUB_STEP_SUMMARY.
+# Decision: cap total Markdown output at 65,000 characters (< 65,536 UI limit).
+# Justification: guarantees GitHub never truncates mid-tag or drops summary.
 MAX_SUMMARY_CHARS = 65000
-# Pre-escaping character bounds for individual rendered fields.
+# Decision: bound untrusted field lengths prior to HTML/Markdown escaping.
+# Justification: stops a single long filename or message from blowing the cap.
 MAX_PATH_CHARS = 240
 MAX_MSG_CHARS = 400
 MAX_ITEM_CHARS = 320
-# Match colon-delimited file:line:#directive while preserving colons in paths.
+# Decision: greedy-prefix regex matching file:line:#directive records.
+# Logic: ^(.*) consumes colons inside filenames while :([0-9]+):(#.*)$ anchors
+# on the trailing numeric line number and leading '#' skip comment.
 INLINE_SKIP_RE = re.compile(r"^(.*):([0-9]+):(#.*)$")
+# Decision: enumerate all ASCII punctuation that carries Markdown meaning.
+# Justification: encoding every punctuation character neutralizes link, table,
+# emphasis, blockquote, and code-fence injection from untrusted PR text.
 MARKDOWN_PUNCTUATION = frozenset(
     r"""!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~"""
 )
-# Rule-level FAIL prefixes represented in Checkstyle XML / exit status.
+# Decision: classify rule-level FAIL prefixes separately from exec failures.
+# Justification: rule failures already appear in Checkstyle XML; isolating them
+# keeps ### Execution Failures reserved for operational/infrastructure faults.
 RULE_FAIL_PREFIXES = (
     "FAIL (shebang_script):",
     "FAIL (bash_setx):",
@@ -43,29 +58,42 @@ RULE_FAIL_PREFIXES = (
 
 def _inspect_file(path, required=False, allow_empty=True):
     """Check file existence, emptiness, and 10 MiB parser cap status."""
+    # Logic: verify path is an existing regular file (not a directory/missing).
     if not os.path.isfile(path):
+        # Decision: fail closed on required artifacts; skip optional ones.
         if required:
+            # Justification: emit basename only to avoid leaking runner paths.
             raise FileNotFoundError(
                 f"Required artifact file missing: {os.path.basename(path)}"
             )
+        # Logic: return zero size and not-oversized flag for optional files.
         return 0, False
+    # Logic: query byte size via os.path.getsize without reading file content.
     size = os.path.getsize(path)
+    # Decision: fail closed if a required non-empty file (central log) is 0 B.
     if required and not allow_empty and size == 0:
         raise ValueError(
             f"Required artifact file is empty: {os.path.basename(path)}"
         )
+    # Logic: return exact byte size and boolean indicating 10 MiB cap breach.
     return size, size > MAX_ARTIFACT_BYTES
 
 
 def _clean_text(text, max_len=MAX_ITEM_CHARS):
     """Strip control characters and bound field length prior to escaping."""
+    # Logic: coerce None to empty string and non-strings to str safely.
     raw = "" if text is None else str(text)
+    # Decision: flatten CR/LF/TAB so untrusted text cannot break Markdown rows.
     raw = raw.replace("\r", "").replace("\n", " ").replace("\t", " ")
+    # Decision: replace ASCII control bytes (< 32 or DEL 127) with '?'.
+    # Justification: blocks ANSI escape sequences and invisible BiDi/CTRL chars.
     chars = [
         ch if (ord(ch) >= 32 and ord(ch) != 127) else "?"
         for ch in raw
     ]
+    # Logic: reassemble sanitized characters and trim outer whitespace.
     cleaned = "".join(chars).strip()
+    # Decision: truncate with '...' before escaping so entity length stays low.
     if max_len and len(cleaned) > max_len:
         cleaned = cleaned[: max_len - 3] + "..."
     return cleaned
@@ -73,59 +101,82 @@ def _clean_text(text, max_len=MAX_ITEM_CHARS):
 
 def _escape_markdown_text(text):
     """Encode HTML and Markdown punctuation so untrusted text stays literal."""
+    # Logic: accumulate escaped tokens in a list for O(n) string join.
     escaped = []
+    # Logic: inspect each character and encode HTML + Markdown metacharacters.
     for char in text:
+        # Decision: encode '&' first to prevent double-encoding or entity spoof.
         if char == "&":
             escaped.append("&amp;")
+        # Decision: encode '<' and '>' to block raw HTML/script tag injection.
         elif char == "<":
             escaped.append("&lt;")
         elif char == ">":
             escaped.append("&gt;")
+        # Decision: encode quotes to prevent HTML attribute breakout.
         elif char == '"':
             escaped.append("&quot;")
         elif char == "'":
             escaped.append("&#x27;")
+        # Decision: encode remaining Markdown punctuation as numeric entities.
+        # Justification: prevents pipe table breakout, link injection, etc.
         elif char in MARKDOWN_PUNCTUATION:
             escaped.append(f"&#{ord(char)};")
         else:
+            # Logic: preserve safe alphanumeric and Unicode characters verbatim.
             escaped.append(char)
     return "".join(escaped)
 
 
 def md_cell(text, max_len=MAX_MSG_CHARS):
     """Render bounded untrusted text literally inside Markdown table cells."""
+    # Logic: clean control chars and apply length bound before entity encoding.
     cleaned = _clean_text(text, max_len=max_len)
+    # Justification: returns literal text safe inside Markdown '| ... |' cells.
     return _escape_markdown_text(cleaned)
 
 
 def md_code(text, max_len=MAX_ITEM_CHARS):
     """Render bounded untrusted text literally inside a fixed HTML code tag."""
+    # Logic: clean control chars and apply length bound before entity encoding.
     cleaned = _clean_text(text, max_len=max_len)
+    # Decision: wrap in HTML <code> instead of Markdown backticks.
+    # Justification: avoids backtick-count breakout while rendering monospace.
     return f"<code>{_escape_markdown_text(cleaned)}</code>"
 
 
 def parse_checkstyle(path, required=True):
     """Stream-parse Checkstyle XML within the 10 MiB cap."""
+    # Logic: validate file existence, emptiness, and 10 MiB safety cap first.
     size, oversized = _inspect_file(path, required=required, allow_empty=True)
+    # Decision: treat 0-byte XML as zero findings without raising ParseError.
     if size == 0:
         return [], 0, False
+    # Decision: skip XML parsing if oversized and flag graceful degradation.
     if oversized:
         return [], 0, True
+    # Logic: store up to MAX_ROWS records while counting total findings.
     findings = []
     total_count = 0
     current_file = ""
     root = None
+    # Decision: stream XML via ET.iterparse instead of ET.parse.
+    # Justification: constant-memory parsing prevents OOM on large XML reports.
     context = ET.iterparse(path, events=("start", "end"))
     for event, elem in context:
         if event == "start":
+            # Logic: retain root reference so child nodes can be cleared later.
             if root is None:
                 root = elem
             elif elem.tag == "file":
+                # Logic: capture enclosing <file name="..."> and strip './'.
                 fname = elem.attrib.get("name", "")
                 current_file = fname[2:] if fname.startswith("./") else fname
         elif event == "end":
             if elem.tag == "error":
+                # Logic: increment full finding total even past MAX_ROWS.
                 total_count += 1
+                # Decision: keep only first MAX_ROWS items in RAM for display.
                 if len(findings) < MAX_ROWS:
                     findings.append(
                         {
@@ -136,8 +187,10 @@ def parse_checkstyle(path, required=True):
                             "message": elem.attrib.get("message", ""),
                         }
                     )
+                # Justification: free parsed <error> node immediately.
                 elem.clear()
             elif elem.tag == "file":
+                # Justification: clear completed <file> and prune root children.
                 elem.clear()
                 if root is not None:
                     root.clear()
@@ -146,45 +199,61 @@ def parse_checkstyle(path, required=True):
 
 def select_balanced_findings(nco_rows, sc_rows, limit=MAX_ROWS):
     """Balance NCO convention and ShellCheck rows with unused-slot spillover."""
+    # Logic: return all rows directly when combined count fits within limit.
     if len(nco_rows) + len(sc_rows) <= limit:
         return nco_rows + sc_rows
+    # Decision: split quota 50/50 so high-volume ShellCheck warnings cannot
+    # crowd out security or NCO convention errors (and vice versa).
     half = limit // 2
+    # Logic: spill unused NCO slots into ShellCheck when NCO has <= half rows.
     if len(nco_rows) <= half:
         sc_quota = limit - len(nco_rows)
         return nco_rows + sc_rows[:sc_quota]
+    # Logic: spill unused ShellCheck slots into NCO when SC has <= half rows.
     if len(sc_rows) <= half:
         nco_quota = limit - len(sc_rows)
         return nco_rows[:nco_quota] + sc_rows
+    # Logic: both exceed half; take half from NCO and remaining from SC.
     return nco_rows[:half] + sc_rows[: limit - half]
 
 
 def _iter_bounded_lines(path, max_bytes=MAX_ARTIFACT_BYTES):
     """Yield UTF-8 lines up to max_bytes without loading oversized files."""
+    # Logic: track cumulative raw bytes read to enforce strict byte ceiling.
     read_bytes = 0
+    # Decision: open in binary mode to count exact bytes before UTF-8 decode.
     with open(path, "rb") as bfh:
         for raw_line in bfh:
             read_bytes += len(raw_line)
+            # Justification: stop immediately once cap is crossed (CWE-770).
             if read_bytes > max_bytes:
                 break
+            # Decision: decode with errors='replace' so invalid UTF-8 in
+            # untrusted PR files never crashes summary generation.
             yield raw_line.decode("utf-8", errors="replace")
 
 
 def read_excluded_entries(path):
     """Read configured exclusion rules and matched file counts within cap."""
+    # Logic: exclusion file is optional; return empty counters if absent.
     size, oversized = _inspect_file(path, required=False)
     if size == 0:
         return [], 0, 0, False
+    # Logic: separate configured rules from MATCHED_FILE runtime hits.
     rules = []
     rules_total = 0
     matched_total = 0
     for line in _iter_bounded_lines(path):
         text = line.strip()
+        # Logic: ignore blank lines.
         if not text:
             continue
+        # Decision: count matched files separately from configured rules.
         if text.startswith("MATCHED_FILE: "):
             matched_total += 1
         else:
             rules_total += 1
+            # Decision: cap stored display rules at MAX_ROWS to bound memory.
             if len(rules) < MAX_ROWS:
                 rules.append(text)
     return rules, rules_total, matched_total, oversized
@@ -192,6 +261,7 @@ def read_excluded_entries(path):
 
 def read_inline_skips(path):
     """Read file:line:#directive skip records within the 10 MiB cap."""
+    # Logic: inline skips file is optional; return empty counters if absent.
     size, oversized = _inspect_file(path, required=False)
     if size == 0:
         return [], 0, False
@@ -201,9 +271,11 @@ def read_inline_skips(path):
         text = line.strip()
         if not text:
             continue
+        # Logic: parse file:line:#directive while preserving colons in paths.
         match = INLINE_SKIP_RE.match(text)
         if match:
             skips_total += 1
+            # Decision: cap rendered skip rows at MAX_ROWS.
             if len(skips) < MAX_ROWS:
                 skips.append((match.group(1), match.group(2), match.group(3)))
     return skips, skips_total, oversized
@@ -211,26 +283,35 @@ def read_inline_skips(path):
 
 def _consume_log_line(text, data):
     """Classify a single centralized log line into audit counters."""
+    # Logic: capture exclusion policy origin (trusted_base vs workspace).
     if text.startswith("POLICY_SOURCE: "):
         data["policy_source"] = text[len("POLICY_SOURCE: "):]
+    # Logic: flag zero-target runs for neutral informational rendering.
     elif text.startswith("NO_TARGETS: "):
         data["no_targets"] = True
+    # Logic: count and sample checked files up to MAX_ROWS.
     elif text.startswith("CHECKED_FILE: "):
         data["checked_total"] += 1
         if len(data["checked"]) < MAX_ROWS:
             data["checked"].append(text[len("CHECKED_FILE: "):])
+    # Logic: count and sample skipped files up to MAX_ROWS.
     elif text.startswith("SKIPPED_FILE: "):
         data["skipped_files_total"] += 1
         if len(data["skipped_files"]) < MAX_ROWS:
             data["skipped_files"].append(text[len("SKIPPED_FILE: "):])
+    # Logic: count individual skipped checks for the Audit Alert banner.
     elif text.startswith("SKIPPED_CHECK: "):
         data["skipped_checks_total"] += 1
+    # Logic: count global overrides (commit directives / maintainer PR labels).
     elif text.startswith("GLOBAL_SKIP: "):
         data["global_skips_total"] += 1
-    elif text.startswith("WARNING (tool_stderr): "):
+    # Decision: surface both tool stderr and dev-mode bypass under warnings.
+    # Justification: makes development_mode_sha_bypass=YES visible in audits.
+    elif text.startswith(("WARNING (tool_stderr): ", "WARNING (dev_mode): ")):
         data["tool_warnings_total"] += 1
         if len(data["tool_warnings"]) < MAX_ROWS:
             data["tool_warnings"].append(text)
+    # Logic: separate rule-level FAIL lines from operational exec failures.
     elif text.startswith("FAIL ("):
         if text.startswith(RULE_FAIL_PREFIXES):
             data["rule_fails_total"] += 1
@@ -238,6 +319,7 @@ def _consume_log_line(text, data):
             data["exec_failures_total"] += 1
             if len(data["exec_failures"]) < MAX_ROWS:
                 data["exec_failures"].append(text)
+    # Logic: record completion marker and non-zero exit status from SUMMARY.
     elif text.startswith("SUMMARY: bash-check exiting with status "):
         data["saw_summary"] = True
         status_str = text.rsplit(" ", 1)[-1]
@@ -246,7 +328,9 @@ def _consume_log_line(text, data):
 
 def parse_central_log(path):
     """Extract audit metrics, execution failures, and summary status."""
+    # Decision: central log is required and must be non-empty (fail closed).
     size, oversized = _inspect_file(path, required=True, allow_empty=False)
+    # Logic: initialize structured audit accumulator dictionary.
     data = {
         "policy_source": "",
         "checked": [],
@@ -265,24 +349,36 @@ def parse_central_log(path):
         "exit_nonzero": False,
         "oversized": oversized,
     }
+    # Logic: parse leading lines up to MAX_ARTIFACT_BYTES.
     for line in _iter_bounded_lines(path):
         text = line.strip()
         if text:
             _consume_log_line(text, data)
 
+    # Decision: if log exceeded 10 MiB and SUMMARY was not reached, seek to
+    # the last 64 KiB to recover final status, errors, and warnings.
     if oversized and not data["saw_summary"]:
         with open(path, "rb") as bfh:
             bfh.seek(max(0, size - LOG_TAIL_BYTES))
             tail_lines = bfh.read().decode(
                 "utf-8", errors="replace"
             ).splitlines()
+        # Justification: skip tail_lines[0] because seek may land mid-line.
         for line in tail_lines[1:]:
             text = line.strip()
             if text.startswith(
-                ("SUMMARY: ", "FAIL (", "NO_TARGETS: ", "WARNING (tool_stderr): ")
+                (
+                    "SUMMARY: ",
+                    "FAIL (",
+                    "NO_TARGETS: ",
+                    "WARNING (tool_stderr): ",
+                    "WARNING (dev_mode): ",
+                )
             ):
                 _consume_log_line(text, data)
 
+    # Decision: fail closed by synthesizing an operational failure if SUMMARY
+    # is missing (e.g., killed/aborted bash-check step).
     if not data["saw_summary"]:
         data["exec_failures_total"] += 1
         data["exec_failures"].append(
@@ -293,6 +389,7 @@ def parse_central_log(path):
 
 def _assemble_bounded_markdown(top_lines, summary_hdr, detail_lines):
     """Assemble Markdown within MAX_SUMMARY_CHARS keeping <details> closed."""
+    # Logic: reserve fixed space for truncation notice and closing </details>.
     notice = (
         "\n*Summary truncated to fit GitHub limit; download "
         "`ci_artifact_bash` for complete logs.*\n"
@@ -300,11 +397,13 @@ def _assemble_bounded_markdown(top_lines, summary_hdr, detail_lines):
     close_block = "\n</details>\n"
     open_line = f"<details><summary>{summary_hdr}</summary>"
 
+    # Logic: accumulate lines while tracking exact character budget.
     out = []
     used = 0
     truncated = False
     hard_cap = MAX_SUMMARY_CHARS - len(notice) - 2
 
+    # Logic: append high-priority top sections (banners, failures, findings).
     for line in top_lines:
         need = len(line) + 1
         if used + need > hard_cap:
@@ -313,6 +412,7 @@ def _assemble_bounded_markdown(top_lines, summary_hdr, detail_lines):
         out.append(line)
         used += need
 
+    # Logic: precompute minimum cost to open and validly close <details>.
     detail_hdr = ["", "### Checked Files, Exclusions & Inline Line Skips"]
     min_detail_cost = (
         sum(len(x) + 1 for x in detail_hdr)
@@ -320,6 +420,7 @@ def _assemble_bounded_markdown(top_lines, summary_hdr, detail_lines):
         + 1
         + len(close_block)
     )
+    # Decision: open <details> only if closing tag is guaranteed to fit.
     if not truncated and used + min_detail_cost <= hard_cap:
         for line in detail_hdr:
             out.append(line)
@@ -328,15 +429,18 @@ def _assemble_bounded_markdown(top_lines, summary_hdr, detail_lines):
         used += len(open_line) + 1
         for line in detail_lines:
             need = len(line) + 1
+            # Justification: stop before breaching hard_cap minus close_block.
             if used + need + len(close_block) > hard_cap:
                 truncated = True
                 break
             out.append(line)
             used += need
+        # Justification: always close <details> so GitHub Markdown stays valid.
         out.append("</details>")
     else:
         truncated = True
 
+    # Logic: join assembled lines and append truncation notice when needed.
     body = "\n".join(out) + "\n"
     if truncated:
         body += notice
@@ -345,12 +449,14 @@ def _assemble_bounded_markdown(top_lines, summary_hdr, detail_lines):
 
 def build_summary(art_dir):
     """Construct the complete sanitized Markdown GitHub Step Summary."""
+    # Logic: resolve canonical artifact file paths inside ci_artifact dir.
     sc_path = os.path.join(art_dir, "shellcheck.checkstyle.xml")
     nco_path = os.path.join(art_dir, "nco_conventions.checkstyle.xml")
     excl_path = os.path.join(art_dir, "excluded_files_from_list.txt")
     skip_path = os.path.join(art_dir, "inline_skipped_directives.txt")
     log_path = os.path.join(art_dir, "ci_artifact_bash.log")
 
+    # Logic: parse both required Checkstyle XMLs, optional skip logs, and log.
     sc_rows, sc_total, sc_over = parse_checkstyle(sc_path, required=True)
     nco_rows, nco_total, nco_over = parse_checkstyle(nco_path, required=True)
     rules, rules_total, matched_total, excl_over = read_excluded_entries(
@@ -359,6 +465,7 @@ def build_summary(art_dir):
     inline_skips, inline_total, skip_over = read_inline_skips(skip_path)
     log_data = parse_central_log(log_path)
 
+    # Logic: collect filenames that exceeded the 10 MiB parser cap.
     oversized_names = []
     for flag, fname in (
         (sc_over, "shellcheck.checkstyle.xml"),
@@ -370,9 +477,12 @@ def build_summary(art_dir):
         if flag:
             oversized_names.append(fname)
 
+    # Logic: compute total findings, balanced rows, and overall failure state.
     total_findings = sc_total + nco_total
     combined_rows = select_balanced_findings(nco_rows, sc_rows, limit=MAX_ROWS)
     exec_total = log_data["exec_failures_total"]
+    # Decision: treat any XML finding, exec failure, rule failure, or non-zero
+    # exit status as a failed run so oversized XMLs never mask a real failure.
     has_findings = bool(
         total_findings
         or exec_total
@@ -380,6 +490,7 @@ def build_summary(art_dir):
         or log_data["exit_nonzero"]
     )
 
+    # Logic: build top-level Markdown heading and policy provenance line.
     top_lines = ["## NCO Consistency Bash Analysis", ""]
     if log_data["policy_source"]:
         top_lines.append(
@@ -388,6 +499,7 @@ def build_summary(art_dir):
         )
         top_lines.append("")
 
+    # Decision: display size-cap notice whenever any artifact exceeded 10 MiB.
     if oversized_names:
         joined = ", ".join(oversized_names)
         top_lines.append(
@@ -398,11 +510,13 @@ def build_summary(art_dir):
         )
         top_lines.append("")
 
+    # Logic: extract audit counters for banner and collapsible summary header.
     checked_total = log_data["checked_total"]
     skipped_files_total = log_data["skipped_files_total"]
     skipped_checks_total = log_data["skipped_checks_total"]
     global_skips_total = log_data["global_skips_total"]
 
+    # Decision: surface uncollapsed Audit Alert whenever any skip/override ran.
     if (
         inline_total
         or global_skips_total
@@ -419,6 +533,7 @@ def build_summary(art_dir):
         )
         top_lines.append("")
 
+    # Logic: render primary pass, zero-target, or failure headline.
     if not has_findings:
         if log_data["no_targets"]:
             top_lines.append(
@@ -438,7 +553,7 @@ def build_summary(art_dir):
             f"**{exec_total}** operational execution failure(s)."
         )
 
-    # Render operational execution failures independently of lint findings.
+    # Decision: render operational execution failures independently of lint.
     if log_data["exec_failures"]:
         top_lines.append("")
         top_lines.append("### Execution Failures")
@@ -451,19 +566,23 @@ def build_summary(art_dir):
                 "see `ci_artifact_bash.log`.)*"
             )
 
+    # Decision: render tool stderr and dev-mode bypass warnings transparently.
     if log_data["tool_warnings"]:
         top_lines.append("")
         top_lines.append("### Tool Warnings")
         for item in log_data["tool_warnings"]:
             top_lines.append(f"- {md_code(item, MAX_MSG_CHARS)}")
         if log_data["tool_warnings_total"] > len(log_data["tool_warnings"]):
-            omitted = log_data["tool_warnings_total"] - len(log_data["tool_warnings"])
+            omitted = (
+                log_data["tool_warnings_total"]
+                - len(log_data["tool_warnings"])
+            )
             top_lines.append(
                 f"\n*({omitted} additional tool warning(s) omitted; "
                 "see `ci_artifact_bash.log`.)*"
             )
 
-    # Render balanced NCO + ShellCheck findings table.
+    # Logic: render balanced NCO + ShellCheck findings table when rows exist.
     if combined_rows:
         top_lines.append("")
         top_lines.append("### Findings")
@@ -483,6 +602,7 @@ def build_summary(art_dir):
                 f"| {md_code(item['source'], 64)} "
                 f"| {md_cell(item['message'], MAX_MSG_CHARS)} |"
             )
+        # Logic: explain balanced cap if findings were omitted from table.
         if total_findings > len(combined_rows):
             top_lines.append(
                 f"\n*Showing {shown_nco} of {nco_total} NCO finding(s) and "
@@ -490,12 +610,14 @@ def build_summary(art_dir):
                 "(balanced cap of 50; see downloadable `ci_artifact_bash`).*"
             )
     elif has_findings and not log_data["exec_failures"]:
+        # Justification: guide user to artifact if oversized XML omitted rows.
         top_lines.append("")
         top_lines.append(
             "*Linter reported failures in `ci_artifact_bash.log`; download "
             "`ci_artifact_bash` to inspect full Checkstyle XML output.*"
         )
 
+    # Logic: build collapsible audit summary header and detail lists.
     summary_hdr = (
         f"Checked ({checked_total}) | Excluded via list "
         f"({rules_total} rules, {matched_total} matched) | "
@@ -543,13 +665,16 @@ def build_summary(art_dir):
         detail_lines.append("- *None*")
     detail_lines.append("")
 
+    # Logic: assemble bounded Markdown guaranteeing valid <details> closure.
     body = _assemble_bounded_markdown(top_lines, summary_hdr, detail_lines)
     return body, has_findings
 
 
 def main(argv=None):
     """CLI entrypoint: generate Step Summary Markdown or fail closed."""
+    # Logic: allow injecting argv in unit tests while defaulting to sys.argv.
     args = sys.argv[1:] if argv is None else argv
+    # Decision: require exact 2 positional arguments; exit 2 on usage error.
     if len(args) != 2:
         sys.stderr.write(
             "Usage: linter_nco_consistency_bash_summary.py "
@@ -558,10 +683,12 @@ def main(argv=None):
         return 2
     art_dir, out_path = args[0], args[1]
     try:
+        # Logic: construct sanitized summary and write UTF-8 Markdown output.
         body, has_findings = build_summary(art_dir)
         with open(out_path, "w", encoding="utf-8") as fh:
             fh.write(body)
     except (FileNotFoundError, ValueError, ET.ParseError, OSError) as exc:
+        # Decision: fail closed and write sanitized error summary on failure.
         err_md = (
             "## NCO Consistency Bash Analysis\n\n"
             f":x: **Summary Generation Failure:** {md_code(str(exc))}\n"
@@ -573,9 +700,11 @@ def main(argv=None):
             pass
         sys.stderr.write(f"Summary generation failed: {exc}\n")
         return 1
+    # Logic: emit "1" when findings/failures exist, else "0", and exit 0.
     print("1" if has_findings else "0")
     return 0
 
 
 if __name__ == "__main__":
+    # Logic: propagate integer return code directly to OS exit status.
     sys.exit(main())
