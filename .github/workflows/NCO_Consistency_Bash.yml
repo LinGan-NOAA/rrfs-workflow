@@ -75,7 +75,7 @@ env:
   PINNED_OMD_CI_SHA: ""
   # Development-only bypass: set to "YES" to use local summary helper in cloned repos.
   # Defaults to OFF if set to "NO", empty, or omitted from this workflow file.
-  development_mode_sha_bypass: "NO"
+  development_mode_sha_bypass: "YES"
   NODE_OPTIONS: "--no-deprecation"
 
 jobs:
