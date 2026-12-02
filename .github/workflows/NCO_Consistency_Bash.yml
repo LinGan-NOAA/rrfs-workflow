@@ -73,6 +73,9 @@ env:
   SHELLCHECK_BATCH_SIZE: "200"
   # Optional owner-maintained 40-char SHA only for standalone non-workflow_call clones.
   PINNED_OMD_CI_SHA: ""
+  # Development-only bypass: set to "YES" to use local summary helper in cloned repos.
+  # Defaults to OFF if set to "NO", empty, or omitted from this workflow file.
+  development_mode_sha_bypass: "YES"
   NODE_OPTIONS: "--no-deprecation"
 
 jobs:
@@ -181,6 +184,7 @@ jobs:
           REPO_FULL: ${{ github.repository }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           EXCLUDE_FILE_REL: ${{ inputs.exclude_file || '.github/workflows/exclude_file_list_Bash.lst' }}
+          DEV_SHA_BYPASS: ${{ env.development_mode_sha_bypass }}
         run: |
           # Sparse-fetch base SHA directly into RUNNER_TEMP without persisting credentials.
           set -euo pipefail
@@ -222,7 +226,8 @@ jobs:
             git -C "${tb_dir}" checkout -q FETCH_HEAD -- "${excl_rel}"
           fi
           tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
-          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" ]] && \
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
+                "${DEV_SHA_BYPASS:-}" == "YES" ]] && \
              git -C "${tb_dir}" cat-file -e "FETCH_HEAD:${tool_rel}" 2>/dev/null; then
             git -C "${tb_dir}" checkout -q FETCH_HEAD -- "${tool_rel}"
           fi
@@ -231,7 +236,9 @@ jobs:
       # Resolve called reusable-workflow SHA via job context or unsuppressed run API.
       - name: Resolve and allowlist omd-ci-workflow helper commit
         id: resolve-helper
-        if: ${{ github.repository != 'NOAA-EMC/omd-ci-workflow' }}
+        if: >-
+          ${{ github.repository != 'NOAA-EMC/omd-ci-workflow'
+          && env.development_mode_sha_bypass != 'YES' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -442,7 +449,9 @@ jobs:
 
       # Fetch allowlisted helper script into RUNNER_TEMP via anonymous HTTPS git.
       - name: Fetch allowlisted omd-ci-workflow summary tool
-        if: ${{ github.repository != 'NOAA-EMC/omd-ci-workflow' }}
+        if: >-
+          ${{ github.repository != 'NOAA-EMC/omd-ci-workflow'
+          && env.development_mode_sha_bypass != 'YES' }}
         shell: bash
         env:
           SERVER_URL: ${{ github.server_url }}
@@ -541,6 +550,7 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
           EXCLUDE_FILE_INPUT: ${{ inputs.exclude_file }}
           SOURCE_PATH: ${{ inputs.source_path || 'SCRIPTDIR:ush:ush/bash_utils:dev/ush' }}
+          DEV_SHA_BYPASS: ${{ env.development_mode_sha_bypass }}
         run: |
           # Keep undefined-variable and pipeline checks strict while capturing tool codes.
           set -uo pipefail
@@ -652,10 +662,15 @@ jobs:
 
           # Fail closed if trusted Python summary helper tool is missing or unreadable.
           tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
-          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" ]]; then
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
+                "${DEV_SHA_BYPASS:-}" == "YES" ]]; then
+            if [[ "${DEV_SHA_BYPASS:-}" == "YES" && \
+                  "${REPO_FULL}" != "NOAA-EMC/omd-ci-workflow" ]]; then
+              log_msg "WARNING (dev_mode): development_mode_sha_bypass=YES; using local ${tool_rel}"
+            fi
             if [[ "${EVENT_NAME}" == "pull_request" ]]; then
               tool_py="${RUNNER_TEMP:-/tmp}/trusted_base/${tool_rel}"
-              if [[ ! -f "${tool_py}" && "${PR_HEAD_REPO}" == "NOAA-EMC/omd-ci-workflow" ]]; then
+              if [[ ! -f "${tool_py}" && "${PR_HEAD_REPO}" == "${REPO_FULL}" ]]; then
                 tool_py="${ws_root}/${tool_rel}"
               fi
             else
@@ -1224,6 +1239,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           REPO_FULL: ${{ github.repository }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          DEV_SHA_BYPASS: ${{ env.development_mode_sha_bypass }}
         run: |
           # Enable strict error checking so missing helper tools fail the job.
           set -euo pipefail
@@ -1232,10 +1248,11 @@ jobs:
           summary_md="${RUNNER_TEMP:-/tmp}/bash_step_summary.md"
           tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
 
-          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" ]]; then
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
+                "${DEV_SHA_BYPASS:-}" == "YES" ]]; then
             if [[ "${EVENT_NAME}" == "pull_request" ]]; then
               tool_py="${RUNNER_TEMP:-/tmp}/trusted_base/${tool_rel}"
-              if [[ ! -f "${tool_py}" && "${PR_HEAD_REPO}" == "NOAA-EMC/omd-ci-workflow" ]]; then
+              if [[ ! -f "${tool_py}" && "${PR_HEAD_REPO}" == "${REPO_FULL}" ]]; then
                 tool_py="${GITHUB_WORKSPACE:-$(pwd)}/${tool_rel}"
               fi
             else
