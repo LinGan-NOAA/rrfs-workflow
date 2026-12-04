@@ -91,7 +91,7 @@ env:
   # Production lock: MUST remain "NO" in NOAA-EMC/omd-ci-workflow so external
   # callers always execute the central allowlisted Python helper. Set to "YES"
   # only on an isolated local development branch copy during helper testing.
-  development_mode_sha_bypass: "YES"
+  development_mode_sha_bypass: "NO"
   # Suppress Node runtime deprecation noise in runner logs.
   NODE_OPTIONS: "--no-deprecation"
 
@@ -433,7 +433,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Normalize leading ./ and validate safe relative path syntax.
+          # Normalize leading ./ and trailing / before validating path safety.
           rel="${EXCLUDE_FILE_REL#./}"
           rel="${rel%/}"
           if [[ -z "${rel}" || "${rel}" == "." || "${rel}" == /* || \
