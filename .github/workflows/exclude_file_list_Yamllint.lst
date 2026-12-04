@@ -1,20 +1,41 @@
 # ==============================================================================
-# REPOSITORY-SPECIFIC YAML EXCLUSION MANIFEST
+# NOAA/NWS/OMD CENTRAL YAML EXCLUSION MANIFEST (exclude_file_list_Yamllint.lst)
+# Release Version: pillar_1_5_ci_1203_0951
+# Canonical Location: https://github.com/NOAA-EMC/omd-ci-workflow
 # ==============================================================================
-# IMPORTANT FOR REUSABLE WORKFLOW CONSUMERS (workflow_call):
-# 1. NCO_Consistency_Yamllint.yml FAILS CLOSED if the configured `exclude_file`
-#    (default: .github/workflows/exclude_file_list_Yamllint.lst) does not exist
-#    on the base branch (for pull_request runs) or workspace (for branch pushes).
-# 2. Every entry below is specific to THIS repository and MUST NOT be copied
-#    blindly into downstream consumer repositories.
-# 3. Consumer repositories MUST maintain their own reviewed manifest at
-#    `.github/workflows/exclude_file_list_Yamllint.lst`. If no exclusions are
-#    needed (e.g., inside `NOAA-EMC/omd-ci-workflow`), commit a comment-only
-#    file so 100% of YAML files are checked:
+# UNTRUSTED RESOURCE SECURITY CONTRACT:
+# 1. Customers are permitted to customize their own copy of this file at
+#    .github/workflows/exclude_file_list_Yamllint.lst in their client branch.
+# 2. Because this file is customer-editable, NCO_Consistency_Yamllint.yml treats
+#    it strictly as an UNTRUSTED DATA RESOURCE:
+#    - Zero code, scripts, variables, or shell globs in this file are ever
+#      sourced, evaluated, or executed.
+#    - On pull_request runs, this file is fetched from the PR target base branch
+#      (trusted_base) and FAILS CLOSED if missing.
+#    - ONLY three repository-relative exclusion rule forms are permitted:
 #
-#      # Neutral starter policy for consumer repositories (0 exclusions):
-#      # Add reviewed repo-relative paths (`./dir/*` or `./path/file.yaml`)
-#      # only for intentional, maintainer-approved lint-coverage exceptions.
+#      (a) Directory Rule  : ./<rel_dir>/*   or  <rel_dir>/
+#          Examples        : ./sorc/_workaround_/*
+#                            ./parm/jedi/*
+#
+#      (b) File-Type Rule  : *.<ext>         or  ./<rel_dir>/*.<ext>
+#          Examples        : *.yaml
+#                            ./parm/templates/*.yml
+#
+#      (c) Exact File Rule : ./<rel_path>    or  <rel_path>
+#          Examples        : ./sorc/manage_externals/.travis.yml
+#                            ./parm/rdas-atmosphere-templates-fv3_c13.yaml
+#
+#    - Any absolute path (/...), parent traversal (..), shell metacharacter,
+#      control byte, or unsupported wildcard immediately fails closed with
+#      FAIL (invalid_exclude_rule).
+#
+# CENTRAL REPOSITORY & CLIENT BRANCH POLICY:
+# - In NOAA-EMC/omd-ci-workflow, remove or comment out active entries below
+#   so 100% of central YAML files are continuously self-tested with 0 active
+#   exclusions.
+# - In customer repositories (such as omd-ci-rrfs-test), maintain only
+#   reviewed repository-relative rules below.
 # ==============================================================================
 
 ./sorc/manage_externals/.travis.yml

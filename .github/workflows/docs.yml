@@ -1,179 +1,300 @@
 ---
-# This workflow is designed to help GitHub action
-# support with CI on NCO implementation Standard
-# Optimized for Code Manager and Repository
-# Administrator Governance
+# ==============================================================================
+# NOAA/NWS/Office of Modeling and Development (OMD)
+# Automated Sphinx CI Governance Documentation Builder (docs.yml)
+# Release Version: pillar_1_5_ci_1203_0951
+# Canonical Location: https://github.com/NOAA-EMC/omd-ci-workflow
 #
-# Lin Gan, 10/29/2026
+# Purpose & Security Hardening:
+# 1. Builds and publishes the OMD CI Design & Code Manager Usage Guide
+#    detailing active production Pillar 1 (NCO_Consistency_Bash) and Pillar 5
+#    (NCO_Consistency_Yamllint), while marking all other pillars as
+#    "Under development and working in progress".
+# 2. Enforces read-only GITHUB_TOKEN permissions, 40-char Node 24 SHA-pinned
+#    GitHub Actions, persist-credentials: false, submodules: false, isolated
+#    RUNNER_TEMP Python virtual environment, and central-only pr-ci-approval.
+# ==============================================================================
 
+# Workflow display name in GitHub Actions UI.
 name: docs
 
+# Quote "on" key so YAML 1.1/1.2 truthy validation passes cleanly.
 "on":
   push:
   pull_request:
+  workflow_dispatch:
 
+# Enforce read-only GITHUB_TOKEN permissions across the workflow.
 permissions:
+  actions: read
   contents: read
+
+# Cancel superseded PR doc builds while allowing branch pushes to finish.
+concurrency:
+  group: >-
+    omd-ci-docs-${{ github.workflow }}-${{
+    github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RELEASE_VERSION: "pillar_1_5_ci_1203_0951"
+  NODE_OPTIONS: "--no-deprecation"
 
 jobs:
   docs:
+    name: build-ci-docs
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 15
+    # Gate PR runs with pr-ci-approval ONLY inside NOAA-EMC/omd-ci-workflow.
+    environment: >-
+      ${{ github.repository == 'NOAA-EMC/omd-ci-workflow'
+      && github.event_name == 'pull_request' && 'pr-ci-approval' || '' }}
+
     steps:
-      - name: checkout
-        uses: actions/checkout@v4
+      # Shallow, credential-less checkout with submodules disabled for safety.
+      - name: Checkout repository (read-only shallow)
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           path: rrfs-workflow
-          submodules: true
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
 
-      - name: Set up Python 3.10
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.10"
-
-      - name: Install dependencies
+      # Provision Sphinx inside an isolated RUNNER_TEMP virtual environment.
+      - name: Set up isolated Sphinx environment
+        shell: bash
         run: |
-          python -m pip install --upgrade pip
-          pip install sphinx sphinxcontrib-bibtex sphinx-rtd-theme
+          set -euo pipefail
+          venv_dir="${RUNNER_TEMP}/sphinx-venv"
+          python3 -m venv "${venv_dir}"
+          "${venv_dir}/bin/pip" install --quiet --upgrade pip
+          "${venv_dir}/bin/pip" install --quiet sphinx sphinxcontrib-bibtex sphinx-rtd-theme
+          printf '%s
+' "${venv_dir}/bin" >> "${GITHUB_PATH}"
 
-      - name: Inject CI Documentation
+      # Scaffold minimal Sphinx layout if running in a standalone repo (e.g.,
+      # NOAA-EMC/omd-ci-workflow) and inject updated Pillar 1 & 5 guidance.
+      - name: Inject CI Documentation (pillar_1_5_ci_1203_0951)
+        shell: bash
         run: |
-          cat << 'EOF' > rrfs-workflow/docs/source/ci_guidance.rst
+          set -euo pipefail
+
+          docs_src="rrfs-workflow/docs/source"
+          mkdir -p "${docs_src}"
+
+          # Scaffold minimal conf.py and index.rst only if absent in repo.
+          if [[ ! -f "${docs_src}/conf.py" ]]; then
+            cat << 'EOF_CONF' > "${docs_src}/conf.py"
+          project = "NOAA/NWS/OMD Shared Consistency CI"
+          author = "NOAA/NWS/Office of Modeling and Development (OMD)"
+          release = "pillar_1_5_ci_1203_0951"
+          extensions = []
+          html_theme = "sphinx_rtd_theme"
+          master_doc = "index"
+          EOF_CONF
+            sed -i 's/^          //' "${docs_src}/conf.py"
+          fi
+
+          if [[ ! -f "${docs_src}/index.rst" ]]; then
+            cat << 'EOF_IDX' > "${docs_src}/index.rst"
+          NOAA/NWS/OMD Shared Consistency CI Documentation
+          ================================================
+
+          .. toctree::
+             :maxdepth: 2
+
+             ci_guidance
+          EOF_IDX
+            sed -i 's/^          //' "${docs_src}/index.rst"
+          fi
+
+          # Write ci_guidance.rst detailing ONLY Pillar 1 and Pillar 5, with
+          # all other pillars marked "Under development and working in progress".
+          cat << 'EOF_RST' > "${docs_src}/ci_guidance.rst"
           ====================================================================
-          RRFS CI Design & Code Manager Usage Guide
-          These CI pipelines enforce only a subset of the NCO Implementation
-          Standards, as not all standards can be fully automated through a CI
-          process.
+          NOAA/NWS/Office of Modeling and Development (OMD)
+          CI Design & Code Manager Usage Guide (pillar_1_5_ci_1203_0951)
           ====================================================================
 
-          System Architecture Design
+          These shared GitHub Actions CI pipelines enforce an automated subset
+          of the NCEP Central Operations (NCO) Implementation Standards across
+          NOAA-EMC repositories and customer client branches.
+
+          Central Shared Repository & Governance Model
           --------------------------------------------------------------------
-          .. image:: ci_design_diagram.png
+          * **Central Location:** All shared Consistency CI workflows and their
+            external Python summary utilities reside centrally in
+            ``https://github.com/NOAA-EMC/omd-ci-workflow`` and are invoked by
+            customer client branches via 40-character commit SHA-pinned
+            ``workflow_call``.
+          * **Best-Effort Local Immutability:** Production workflows enforce
+            ``development_mode_sha_bypass: "NO"``, verify central commit
+            ancestry against the ``NOAA-EMC/omd-ci-workflow`` default branch,
+            sparse-fetch the central Python summary helper into
+            ``${RUNNER_TEMP}/omd-ci-workflow``, and execute it via
+            ``python3 -I`` (isolated mode) so customer branches cannot modify
+            the CI logic or Python helper locally.
+          * **Customer Autonomy on Client Branches:** Shared CIs run inside the
+            customer's own GitHub Actions workflow on their client branch with
+            read-only permissions (``actions: read``, ``contents: read``).
+            Customers run CI checks and approve/merge their own pull requests
+            -- even when CI checks fail -- with **zero dependency** on
+            ``NOAA-EMC/omd-ci-workflow`` or ``LinGan-NOAA``.
+          * **Central Repository Admin Gate:** Developers may fork/clone
+            ``NOAA-EMC/omd-ci-workflow`` and submit pull requests, but PR
+            workflow execution (``pr-ci-approval``) and PR merging on
+            ``NOAA-EMC/omd-ci-workflow`` require manual approval from the
+            repository administrator (``LinGan-NOAA``).
 
-          :width: 800
-
-          :alt: CI Architecture and Sandbox Flowchart
-
-          :align: center
-
-          Core Design Pattern
+          Untrusted Resource Security Controls
           --------------------------------------------------------------------
-          Every CI test adheres to a strict standard to maintain uniformity:
+          1. **Untrusted Exclude Manifest (``exclude_file_list_<Domain>.lst``):**
+             Customers may customize ``.github/workflows/exclude_file_list_*.lst``
+             in their client branch. Because it is customer-editable, the CI
+             treats it strictly as passive untrusted data (``<= 1 MiB``, zero
+             NUL bytes, ``text/*`` MIME, ``set -f`` read loop, **zero code or
+             script execution**). On ``pull_request`` runs, the manifest is
+             fetched from ``trusted_base`` and fails closed if missing. Only
+             three repository-relative rule forms are allowed:
 
-          * **Workflow File (.yml):** Named
-          ``NCO_Consistency_${CI_Test_Job_Name}.yml``.
+             * **Directory Rule:** ``./<rel_dir>/*`` or ``<rel_dir>/``
+             * **File-Type Rule:** ``*.<ext>`` or ``./<rel_dir>/*.<ext>``
+             * **Exact File Rule:** ``./<rel_path>`` or ``<rel_path>``
 
-          * **Exclusion List (.lst):** Named
-          ``exclude_file_list_${CI_Test_Job_Name}.lst``. Admin-controlled
-          global bypass list.
+             Any traversal (``..``), absolute path, shell metacharacter, or
+             unsupported wildcard fails closed (``FAIL (invalid_exclude_rule)``).
 
-          * **Regression Test (.sh):** Named
-          ``regression_test_${CI_Test_Job_Name}.sh``. A local sandbox to
-          verify linter logic.
+          2. **Untrusted Target Files & Symlinks:**
+             All checked files and symlinks in the client branch are treated as
+             untrusted resources with **zero execution** of repository code,
+             scripts, hooks, or tool configs:
 
-          * **Zero-Match Logic:** If a branch lacks target files, the CI
-          completes successfully (exit 0) and logs "No files found to check".
-
-          * **Artifact Generation:** Outputs are logged to ``ci_run.log`` and
-          uploaded as artifacts.
+             * Symlinks are resolved without ``find -L`` via ``realpath -m``
+               and ``realpath -e`` to guarantee strict containment inside
+               ``$GITHUB_WORKSPACE``.
+             * Both regular target files and resolved symlink targets must pass
+               accurate file-type validation (``<= 10 MiB`` size cap, zero NUL
+               bytes, ``file --brief --mime-type`` check, and domain extension
+               or interpreter alignment), failing closed on disguised binaries
+               (``FAIL (invalid_target_filetype)``) or incompatible symlink
+               targets (``FAIL (invalid_symlink_target_type)``).
 
           Detailed CI Testing Specifications
           --------------------------------------------------------------------
-          1. Bash Consistency (NCO_Consistency_Bash)
+          1. Bash Consistency (Pillar 1: ``NCO_Consistency_Bash``)
           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          Multi-stage bash verification using ``shellcheck`` and custom
-          expressions. Enforces POSIX standards, requires the ``#!/bin/bash``
-          shebang, mandates ``set -x`` for operational traceability, and
-          prohibits unconditional ``exit 0`` at the EOF to prevent masked
-          failures.
+          * **Status:** Active Production Release (``pillar_1_5_ci_1203_0951``)
+          * **Canonical Files:**
+            ``.github/workflows/NCO_Consistency_Bash.yml``,
+            ``.github/workflows/exclude_file_list_Bash.lst``, and
+            ``.github/workflows/tools/linter_nco_consistency_bash_summary.py``.
+          * **Checks Executed:** Single-pass passive ``awk`` NCO convention
+            checks -- ``shebang_script`` (``#!/bin/bash``), ``bash_setx``
+            (``set -x`` or ``set -o xtrace``), and ``bash_exitzero`` (prohibits
+            unconditional trailing ``exit 0``) -- paired with 200-file batched
+            ``shellcheck`` ``0.10.0`` (SHA-256 verified, invoked with
+            ``--norc`` and without ``-x`` so untrusted ``.shellcheckrc`` and
+            external ``source`` directives cannot inject config or read host
+            files).
+          * **Target Discovery:** Evaluates ``*.sh``, ``*.bash``, ``jobs/*``,
+            ``scripts/*``, ``dev/jobs/*``, ``dev/scripts/*``, ``config.*``,
+            ``JG*``, ``*.env``, and extensionless files with a shell shebang,
+            while validating regular and symlink target file types and cleanly
+            skipping non-shell scripts (e.g., Python/Perl J-jobs).
+          * **Artifacts & Summary:** Uploads ``ci_artifact_bash`` (inheriting
+            the calling repository's retention policy) containing
+            ``ci_artifact_bash.log``, ``excluded_files_from_list.txt``,
+            ``inline_skipped_directives.txt``, ``shellcheck.checkstyle.xml``,
+            and ``nco_conventions.checkstyle.xml``, and renders a sanitized
+            report (<= 65,000 chars) to ``$GITHUB_STEP_SUMMARY``.
 
-          Automatically scans files ending in ``.sh``/``.bash`` or residing in
-          ``jobs/`` and ``scripts/``. Bypass locally via ``# ci-ignore:
-          bash_setx`` or globally via PR tags (e.g., ``bash_shellcheck``).
-
-          Code managers use ``exclude_file_list_Bash.lst``
-          for permanent repository exclusions.
-
-          2. Implementation Standard (NCO_Consistency_Implementation_Standard)
+          2. Python Consistency (Pillar 2: ``NCO_Consistency_Python``)
           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          Enforces NCO EE2 checklist directory layouts. CI discovers all shell
-          scripts, builds a dynamic manifest, and feeds it to
-          ``linter_nco_implementation_standard.py``. It blocks subdirectories
-          in ``./jobs`` and ``./scripts``, prevents hardcoded paths
-          (``/lfs``), and validates ``err_chk`` usage post-MPI execution.
+          Under development and working in progress.
 
-          Code managers use ``exclude_file_list_Implementation_Standard.lst``
-          for permanent repository exclusions.
-
-          Execute ``./regression_test_python_Implementation_Standard.sh`` with
-          ``MOCK="YES"`` to test custom NCO Implementation Standard linter
-          logic against dummy files.
-
-          3. Python Consistency (NCO_Consistency_Python)
+          3. Non-ASCII Source Hygiene (Pillar 3: ``NCO_Consistency_Non_ASCII``)
           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          Executes ``flake8`` for PEP-8 syntax validation and ``pytest`` for
-          unit test coverage (with ``pytest-cov``). It dynamically excludes
-          common virtual environments (``venv``, ``build``) to prevent
-          pipeline bloating.
+          Under development and working in progress.
 
-          Target configurations and workflows written in Python. Emergency
-          bypasses are available via ``python_flake8`` or ``python_pytest`` PR
-          flags.
-
-          Code managers use ``exclude_file_list_python.lst``
-          for permanent repository exclusions.
-
-          4. Yamllint Standard (NCO_Consistency_Yamllint)
+          4. Implementation Standard (Pillar 4: ``NCO_Consistency_Implementation_Standard``)
           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          Utilizes the standard ``yamllint`` utility to ensure foundational
-          syntax correctness, enforcing a maximum line length of 120
-          characters and blocking trailing spaces.
+          Under development and working in progress.
 
-          Code managers use ``exclude_file_list_Yamllint.lst``
-          for permanent repository exclusions.
-
-          Fails on broken syntax. Excludes GitHub workflows by default to
-          prevent conflicts. Inline skip via ``# ci-ignore: yamllint``.
-
-          5. Yamllint Scientific
-          (NCO_Consistency_Yamllint_Scientific_Hierarchical)
+          5. Yamllint Consistency (Pillar 5: ``NCO_Consistency_Yamllint``)
           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          Deploys a custom PyYAML ``UniqueKeyLoader`` parser. It prevents
-          catastrophic parameter overwrites in JEDI/MPAS models by throwing
-          hard errors if duplicate keys are detected within a configuration
-          block (which standard parsers overwrite silently).
+          * **Status:** Active Production Release (``pillar_1_5_ci_1203_0951``)
+          * **Canonical Files:**
+            ``.github/workflows/NCO_Consistency_Yamllint.yml``,
+            ``.github/workflows/exclude_file_list_Yamllint.lst``, and
+            ``.github/workflows/tools/linter_nco_consistency_yamllint_summary.py``.
+          * **Checks Executed:** Pinned ``yamllint`` ``1.38.0`` (installed in
+            an isolated venv from its SHA-256-verified wheel) running a
+            central defect-first ruleset via ``-c ${RUNNER_TEMP}/nco_yamllint_config.yml``
+            (enforcing ``key-duplicates`` including ``<<:`` merge keys,
+            ``truthy`` with ``check-keys: true``, ``octal-values``, ``anchors``,
+            consistent ``indentation``, and Unix ``new-lines`` while disabling
+            cosmetic line-length/blank-line noise and ignoring untrusted
+            workspace ``.yamllint`` files).
+          * **Target Discovery:** Evaluates ``*.yml`` and ``*.yaml`` files,
+            enforcing workspace containment, regular/symlink ``.yml``/``.yaml``
+            target alignment, text/YAML MIME validation, zero NUL bytes, and
+            rejection of disguised binaries or executable script shebangs.
+          * **Artifacts & Summary:** Uploads ``ci_artifact_yamllint``
+            (inheriting the calling repository's retention policy) containing
+            ``ci_artifact_yamllint.log``, ``excluded_files_from_list.txt``,
+            ``inline_skipped_directives.txt``, and ``yamllint.checkstyle.xml``,
+            and renders a sanitized report (<= 65,000 chars) balancing
+            ``NCO.*`` and ``yamllint.*`` findings in ``$GITHUB_STEP_SUMMARY``.
 
-          Includes GitHub workflows to ensure maximum repository integrity.
-          Bypass specific scientific parameters via ``# ci-ignore:
-          yamllint_scientific``.
+          6. Yamllint Scientific Hierarchical (Pillar 6: ``NCO_Consistency_Yamllint_Scientific_Hierarchical``)
+          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+          Under development and working in progress.
 
-          Code managers use ``exclude_file_list_Yamllint_Scientific_Hierarchical.lst``
-          for permanent repository exclusions.
-
-          Skipping & Disabling Checks
+          Skipping & Disabling Checks (Pillar 1 & Pillar 5)
           --------------------------------------------------------------------
-          1. **Global Skip (PR Message):** Add ``ci-ignore: <job_name>`` to
-          commit/PR bodies.
+          1. **Global Skip (Maintainer PR Labels / Trusted Commit Directives):**
+             On pull requests, untrusted PR body text is ignored; repository
+             maintainers may apply PR labels (``ci-override:bash_shellcheck``,
+             ``ci-override:shebang_script``, ``ci-override:bash_setx``,
+             ``ci-override:bash_exitzero``, or ``ci-override:yamllint``). On
+             trusted non-PR branch pushes, ``CI_IGNORE:`` commit tags are
+             honored.
+          2. **Inline File / Line Skip:** Add ``# ci-ignore: <check>``,
+             ``# ci-skip: <check>``, ``# ci-skip: all``,
+             ``# shellcheck disable=SCxxxx`` (Pillar 1), or
+             ``# yamllint disable`` (Pillar 5). Every inline skip is audited in
+             ``inline_skipped_directives.txt`` and triggers an uncollapsed
+             ``Audit Alert`` banner in ``$GITHUB_STEP_SUMMARY``.
+          3. **Repository Manifest Exclusion:** Add reviewed directory
+             (``./dir/*``), file-type (``*.ext`` or ``./dir/*.ext``), or exact
+             file (``./path/file``) entries to ``exclude_file_list_Bash.lst``
+             or ``exclude_file_list_Yamllint.lst`` on the target base branch.
+          EOF_RST
+          sed -i 's/^          //' "${docs_src}/ci_guidance.rst"
 
-          2. **File-level Skip (Inline):** Place ``# ci-ignore: <job_name>``
-          directly in the target file.
-
-          3. **Repository-level Skip:** Add paths to the respective
-          ``exclude_file_list_*.lst`` files.
-
-          EOF
-
-          if [ -f rrfs-workflow/docs/source/index.rst ]; then
-            if ! grep -q "ci_guidance"                 rrfs-workflow/docs/source/index.rst; then
-              sed -i '/.. toctree::/a \   ci_guidance'                 rrfs-workflow/docs/source/index.rst
+          if [[ -f "${docs_src}/index.rst" ]]; then
+            if ! grep -q "ci_guidance" "${docs_src}/index.rst"; then
+              sed -i '/.. toctree::/a \   ci_guidance' "${docs_src}/index.rst"
             fi
           fi
 
-      - name: Build docs
+      # Build Sphinx HTML output cleanly.
+      - name: Build Sphinx HTML documentation
+        shell: bash
         run: |
+          set -euo pipefail
           cd rrfs-workflow/docs
-          sphinx-build source build
+          sphinx-build -b html source build
 
-      - uses: actions/upload-artifact@v4
+      # Upload built HTML documentation (inherits repository retention policy).
+      - name: Upload documentation artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: rrfs-workflow docs
+          name: ci-documentation-html
           path: rrfs-workflow/docs/build
+          if-no-files-found: error
+          include-hidden-files: false

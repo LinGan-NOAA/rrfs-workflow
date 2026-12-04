@@ -1,0 +1,159 @@
+NOAA/NWS/Office of Modeling and Development (OMD)
+Shared NCO Consistency CI Suite (pillar_1_5_ci_1203_0951)
+
+Target Audience: Code Managers, Repository Administrators, and Developers
+Central Production Repository: https://github.com/NOAA-EMC/omd-ci-workflow
+Release Baseline: pillar_1_5_ci_1203_0951
+
+This repository hosts centralized, read-only GitHub Actions reusable
+workflows (workflow_call) designed to enforce an automated subset of the
+NCEP Central Operations (NCO) Implementation Standards across NOAA-EMC
+repositories and customer client branches.
+
+------------------------------------------------------------------------
+1. Governance, Sharing, and Autonomy Model
+------------------------------------------------------------------------
+
+a. Central Hosting and Reusable Sharing (NOAA-EMC/omd-ci-workflow):
+Pillar 1 (NCO_Consistency_Bash), Pillar 5 (NCO_Consistency_Yamllint),
+and future Consistency CI pillars are hosted centrally in
+https://github.com/NOAA-EMC/omd-ci-workflow and shared with customer
+repositories and client branches via 40-character commit SHA-pinned
+workflow_call.
+
+b. Best-Effort Prevention of Local CI and Helper Modification:
+Production workflows enforce development_mode_sha_bypass: "NO" in
+workflow-level env:, verify central commit ancestry against the
+NOAA-EMC/omd-ci-workflow default branch (identical or behind),
+sparse-fetch the central Python summary helper into
+${RUNNER_TEMP}/omd-ci-workflow, and execute it via python3 -I
+(isolated mode) so local copies or modifications in a client branch
+cannot alter the shared CI logic or Python helper during workflow_call
+execution.
+
+c. Customer Client-Branch Autonomy:
+Shared CIs run natively inside the customer's own GitHub Actions
+workflow on their client branch with read-only permissions
+(actions: read, contents: read):
+- Customers can approve and merge their own pull requests even when
+  these CI checks fail.
+- Customers can run these CIs and approve or merge pull requests on
+  their client branches without involvement, tokens, or approval from
+  https://github.com/NOAA-EMC/omd-ci-workflow or LinGan-NOAA.
+- The pr-ci-approval GitHub Environment gate is scoped strictly to
+  pull requests targeting NOAA-EMC/omd-ci-workflow.
+
+d. Central Repository Open Contribution and Admin Merge Approval:
+Developers may clone or fork https://github.com/NOAA-EMC/omd-ci-workflow
+and submit pull requests, while merging any pull request into
+NOAA-EMC/omd-ci-workflow requires manual approval from the
+repository administrator (for example, LinGan-NOAA).
+
+------------------------------------------------------------------------
+2. Untrusted Resource Security Architecture
+------------------------------------------------------------------------
+
+a. Untrusted Exclude File Security (exclude_file_list_<Domain>.lst):
+Customers may customize .github/workflows/exclude_file_list_Bash.lst
+and .github/workflows/exclude_file_list_Yamllint.lst in their client
+branch to configure excluded paths. Because the exclude file can be
+modified by the customer, it is treated strictly as an untrusted
+resource:
+- Only directory rules, file-type rules (*.ext), or exact file rules
+  are allowed.
+- Zero code, script, variable expansion, or executable inside the
+  untrusted exclude file is ever sourced or executed.
+- On pull_request runs, the exclude file is fetched from trusted_base
+  (the PR target base branch) and fails closed if missing.
+
+b. Untrusted Target File and Symlink Security:
+All target files and symlinks checked by the CI are treated as
+untrusted resources:
+- Regular target files and resolved symlink targets are checked for
+  accurate file type (and symlinks are checked without find -L for
+  containment inside $GITHUB_WORKSPACE).
+- Zero code, script, or executable inside untrusted target files is
+  executed during analysis (static analyzers run without executing
+  repository scripts).
+
+------------------------------------------------------------------------
+3. Consistency CI Pillars Status (pillar_1_5_ci_1203_0951)
+------------------------------------------------------------------------
+
+Pillar 1 (NCO_Consistency_Bash.yml): Active production release.
+Pillar 2 (NCO_Consistency_Python.yml): Under development and working in progress.
+Pillar 3 (NCO_Consistency_Non_ASCII.yml): Under development and working in progress.
+Pillar 4 (NCO_Consistency_Implementation_Standard.yml): Under development and working in progress.
+Pillar 5 (NCO_Consistency_Yamllint.yml): Active production release.
+Pillar 6 (NCO_Consistency_Yamllint_Scientific_Hierarchical.yml): Under development and working in progress.
+
+------------------------------------------------------------------------
+4. Active Pillar Technical Specifications
+------------------------------------------------------------------------
+
+a. Pillar 1: Bash Consistency (NCO_Consistency_Bash)
+- Canonical files: .github/workflows/NCO_Consistency_Bash.yml,
+  .github/workflows/exclude_file_list_Bash.lst, and
+  .github/workflows/tools/linter_nco_consistency_bash_summary.py.
+- Target scope: Evaluates *.sh, *.bash, jobs/*, scripts/*,
+  dev/jobs/*, dev/scripts/*, config.*, JG*, *.env, and extensionless
+  files with a line-1 shell shebang (#!...sh) while ignoring
+  non-shell files such as modulefiles/*.lua.
+- Checks executed: Single-pass awk NCO convention checks
+  (shebang_script for #!/bin/bash, bash_setx for set -x or -o xtrace,
+  and bash_exitzero prohibiting unconditional trailing exit 0) plus
+  batched shellcheck (-f checkstyle XML output).
+- Artifact and summary: Produces ci_artifact_bash
+  (ci_artifact_bash.log, excluded_files_from_list.txt,
+  inline_skipped_directives.txt, shellcheck.checkstyle.xml, and
+  nco_conventions.checkstyle.xml) and renders a sanitized report to
+  $GITHUB_STEP_SUMMARY.
+
+b. Pillar 2: Python Consistency (NCO_Consistency_Python)
+Under development and working in progress.
+
+c. Pillar 3: Non-ASCII Source Hygiene (NCO_Consistency_Non_ASCII)
+Under development and working in progress.
+
+d. Pillar 4: Implementation Standard (NCO_Consistency_Implementation_Standard)
+Under development and working in progress.
+
+e. Pillar 5: Yamllint Consistency (NCO_Consistency_Yamllint)
+- Canonical files: .github/workflows/NCO_Consistency_Yamllint.yml,
+  .github/workflows/exclude_file_list_Yamllint.lst, and
+  .github/workflows/tools/linter_nco_consistency_yamllint_summary.py.
+- Target scope: Evaluates YAML target files while enforcing workspace
+  containment, regular and symlink file-type checks, and customer
+  exclude_file_list_Yamllint.lst rules.
+- Checks executed: Runs yamllint checks and reports findings with
+  centralized audit logging.
+- Artifact and summary: Produces ci_artifact_yamllint
+  (ci_artifact_yamllint.log, excluded_files_from_list.txt,
+  inline_skipped_directives.txt, and yamllint.checkstyle.xml) and
+  renders a sanitized report to $GITHUB_STEP_SUMMARY.
+
+f. Pillar 6: Yamllint Scientific Hierarchical (NCO_Consistency_Yamllint_Scientific_Hierarchical)
+Under development and working in progress.
+
+------------------------------------------------------------------------
+5. Skipping and Disabling Checks (Pillar 1 and Pillar 5)
+------------------------------------------------------------------------
+
+a. Global Skip:
+On pull_request events, maintainers apply PR labels such as
+ci-override:bash_shellcheck, ci-override:shebang_script,
+ci-override:bash_setx, ci-override:bash_exitzero, or
+ci-override:yamllint. On non-PR pushes, CI_IGNORE: commit tags are
+honored.
+
+b. Inline Skip:
+Add directives such as # ci-ignore: <check>, # ci-skip: <check>,
+# ci-skip: all, or # shellcheck disable=SCxxxx in target files. Inline
+skips are recorded in inline_skipped_directives.txt and trigger an
+Audit Alert in $GITHUB_STEP_SUMMARY.
+
+c. Exclusion List:
+Maintain reviewed directory, file-type (*.ext), or exact file rules in
+.github/workflows/exclude_file_list_Bash.lst and
+.github/workflows/exclude_file_list_Yamllint.lst on the target base
+branch.
