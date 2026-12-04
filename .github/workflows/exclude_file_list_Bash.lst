@@ -12,21 +12,21 @@
 #      sourced, evaluated, or executed.
 #    - On pull_request runs, this file is fetched from the PR target base branch
 #      (trusted_base) and FAILS CLOSED if missing.
-#    - ONLY three repository-relative exclusion rule forms are permitted:
+#    - Rules are repository-relative paths or shell-style glob patterns.
+#      Supported wildcards are * (zero or more characters), ? (one character),
+#      and bracket classes such as [abc], [a-z], [!abc], and [[:digit:]].
+#      Wildcards match within one path component; ** has no special meaning.
+#      A trailing slash or /* selects the matched directory subtree.
 #
 #      (a) Directory Rule  : ./<rel_dir>/*   or  <rel_dir>/
 #          Example         : ./sorc/_workaround_/*
 #
-#      (b) File-Type Rule  : *.<ext>         or  ./<rel_dir>/*.<ext>
-#          Examples        : *.env
-#                            ./parm/*.inc
+#      (b) Glob Rule       : ./sorc/*/test[0-9]?.sh
+#      (c) Exact File Rule : ./ush/setup.sh
 #
-#      (c) Exact File Rule : ./<rel_path>    or  <rel_path>
-#          Example         : ./ush/setup.sh
-#
-#    - Any absolute path (/...), parent traversal (..), shell metacharacter,
-#      control byte, or unsupported wildcard immediately fails closed with
-#      FAIL (invalid_exclude_rule).
+#    - Absolute paths, parent traversal (..), shell operators/expansions,
+#      control bytes, and malformed glob classes fail closed with
+#      FAIL (invalid_exclude_rule). Patterns are never evaluated as shell code.
 #
 # REPOSITORY & CONSUMER POLICY:
 # - For zero exclusions in NOAA-EMC/omd-ci-workflow (so central scripts and
@@ -37,19 +37,3 @@
 # ==============================================================================
 
 ./.github/*
-./sorc/app_build.sh
-./sorc/_workaround_/*
-./versions/build.ver
-./versions/run.ver
-./ush/rocoto/*
-./ush/retro/*
-./ush/generate_FV3LAM_wflow.sh
-./ush/launch_FV3LAM_wflow.sh
-./ush/load_models_wflow.sh
-./ush/load_modules_wflow.sh
-./ush/prod_clone/*
-./ush/bash_utils/*
-./ush/setup.sh
-./ush/NCL/NCL_ICs_BCs/generate_ICs_BCs.sh
-./ush/cmp_expt_to_baseline.sh
-./ecf/*

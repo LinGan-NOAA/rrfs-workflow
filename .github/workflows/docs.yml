@@ -3,7 +3,7 @@
 # NOAA/NWS/Office of Modeling and Development (OMD)
 # Automated Sphinx CI Governance Documentation Builder (docs.yml)
 # Release Version: pillar_1_5_ci_1203_0951
-# Canonical Location: https://github.com/NOAA-EMC/omd-ci-workflow
+# Canonical Repository: NOAA-EMC/omd-ci-workflow
 #
 # Purpose & Security Hardening:
 # 1. Builds and publishes the OMD CI Design & Code Manager Usage Guide
@@ -72,8 +72,7 @@ jobs:
           python3 -m venv "${venv_dir}"
           "${venv_dir}/bin/pip" install --quiet --upgrade pip
           "${venv_dir}/bin/pip" install --quiet sphinx sphinxcontrib-bibtex sphinx-rtd-theme
-          printf '%s
-' "${venv_dir}/bin" >> "${GITHUB_PATH}"
+          printf '%s\n' "${venv_dir}/bin" >> "${GITHUB_PATH}"
 
       # Scaffold minimal Sphinx layout if running in a standalone repo (e.g.,
       # NOAA-EMC/omd-ci-workflow) and inject updated Pillar 1 & 5 guidance.
@@ -127,9 +126,8 @@ jobs:
           --------------------------------------------------------------------
           * **Central Location:** All shared Consistency CI workflows and their
             external Python summary utilities reside centrally in
-            ``https://github.com/NOAA-EMC/omd-ci-workflow`` and are invoked by
-            customer client branches via 40-character commit SHA-pinned
-            ``workflow_call``.
+            NOAA-EMC/omd-ci-workflow and are invoked by customer client branches
+            via 40-character commit SHA-pinned ``workflow_call``.
           * **Best-Effort Local Immutability:** Production workflows enforce
             ``development_mode_sha_bypass: "NO"``, verify central commit
             ancestry against the ``NOAA-EMC/omd-ci-workflow`` default branch,
@@ -158,14 +156,16 @@ jobs:
              NUL bytes, ``text/*`` MIME, ``set -f`` read loop, **zero code or
              script execution**). On ``pull_request`` runs, the manifest is
              fetched from ``trusted_base`` and fails closed if missing. Only
-             three repository-relative rule forms are allowed:
+             repository-relative paths and shell-style globs are allowed:
 
              * **Directory Rule:** ``./<rel_dir>/*`` or ``<rel_dir>/``
-             * **File-Type Rule:** ``*.<ext>`` or ``./<rel_dir>/*.<ext>``
+             * **Glob Rule:** ``*``, ``?``, and bracket classes such as
+               ``[ab]``, ``[a-z]``, ``[!a]``, or ``[[:digit:]]``
              * **Exact File Rule:** ``./<rel_path>`` or ``<rel_path>``
 
-             Any traversal (``..``), absolute path, shell metacharacter, or
-             unsupported wildcard fails closed (``FAIL (invalid_exclude_rule)``).
+             Traversal (``..``), absolute paths, shell operators/expansions,
+             control bytes, and malformed bracket expressions fail closed
+             (``FAIL (invalid_exclude_rule)``).
 
           2. **Untrusted Target Files & Symlinks:**
              All checked files and symlinks in the client branch are treated as

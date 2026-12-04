@@ -1,3 +1,4 @@
+---
 # Workflow display name shown in GitHub Actions UI.
 name: NCO_Consistency_Bash
 
@@ -92,7 +93,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    timeout-minutes: ${{ inputs.timeout_minutes || 30 }}
+    timeout-minutes: 30
     steps:
       # Fail closed on central repo PRs if pr-ci-approval lacks required_reviewers.
       - name: Verify pr-ci-approval environment protection (Central PR only)
@@ -114,34 +115,26 @@ jobs:
 
           compact_diag() {
             local LC_ALL=C value="$1"
-            value="${value//$'
-'/ }"
-            value="${value//$'
-'/ }"
-            value="${value//$'	'/ }"
+            value="${value//$'\r'/ }"
+            value="${value//$'\n'/ }"
+            value="${value//$'\t'/ }"
             value="${value//[[:cntrl:]]/?}"
             printf '%s' "${value:0:1000}"
           }
           emit_error() {
             local message="$1"
             local LC_ALL=C log_message="${message}"
-            log_message="${log_message//$'
-'/ }"
-            log_message="${log_message//$'
-'/ }"
-            log_message="${log_message//$'	'/ }"
+            log_message="${log_message//$'\r'/ }"
+            log_message="${log_message//$'\n'/ }"
+            log_message="${log_message//$'\t'/ }"
             log_message="${log_message//[[:cntrl:]]/?}"
-            printf 'ERROR: %s
-' "${log_message:0:1200}" >&2
+            printf 'ERROR: %s\n' "${log_message:0:1200}" >&2
             message="${message//%/%25}"
-            message="${message//$'
-'/%0D}"
-            message="${message//$'
-'/%0A}"
+            message="${message//$'\r'/%0D}"
+            message="${message//$'\n'/%0A}"
             message="${message//:/%3A}"
             message="${message//,/%2C}"
-            printf '::error::%s
-' "${message}"
+            printf '::error::%s\n' "${message}"
           }
 
           : > "${resp_file}"
@@ -213,7 +206,11 @@ jobs:
 
           excl_rel="${EXCLUDE_FILE_REL#./}"
           excl_rel="${excl_rel%/}"
-          if [[ -z "${excl_rel}" || "${excl_rel}" == "." || "${excl_rel}" == /* ||                 "${excl_rel}" == *\* || "${excl_rel}" == ".." ||                 "${excl_rel}" == "../"* || "${excl_rel}" == *"/.." ||                 "${excl_rel}" == *"/../"* || "${excl_rel}" == ".git"* ||                 "${excl_rel}" == *"/.git"* ]]; then
+          if [[ -z "${excl_rel}" || "${excl_rel}" == "." || "${excl_rel}" == /* || \
+                "${excl_rel}" == *\* || "${excl_rel}" == ".." || \
+                "${excl_rel}" == "../"* || "${excl_rel}" == *"/.." || \
+                "${excl_rel}" == *"/../"* || "${excl_rel}" == ".git"* || \
+                "${excl_rel}" == *"/.git"* ]]; then
             echo "::error::Unsafe exclude_file path: '${EXCLUDE_FILE_REL}'"
             exit 1
           fi
@@ -221,7 +218,10 @@ jobs:
           auth_b64="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w 0)"
           repo_url="${SERVER_URL%/}/${REPO_FULL}.git"
           GIT_TERMINAL_PROMPT=0 git -C "${tb_dir}" init -q
-          GIT_TERMINAL_PROMPT=0 git -C "${tb_dir}"             -c "http.extraHeader=Authorization: basic ${auth_b64}"             -c protocol.version=2             fetch --no-tags --depth=1 --filter=blob:none "${repo_url}" "${BASE_SHA}"
+          GIT_TERMINAL_PROMPT=0 git -C "${tb_dir}" \
+            -c "http.extraHeader=Authorization: basic ${auth_b64}" \
+            -c protocol.version=2 \
+            fetch --no-tags --depth=1 --filter=blob:none "${repo_url}" "${BASE_SHA}"
 
           fetched_base="$(git -C "${tb_dir}" rev-parse FETCH_HEAD)"
           if [[ "${fetched_base,,}" != "${BASE_SHA,,}" ]]; then
@@ -234,7 +234,9 @@ jobs:
             git -C "${tb_dir}" checkout -q FETCH_HEAD -- "${excl_rel}"
           fi
           tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
-          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" ||                 "${DEV_SHA_BYPASS:-}" == "YES" ]] &&              git -C "${tb_dir}" cat-file -e "FETCH_HEAD:${tool_rel}" 2>/dev/null; then
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
+                "${DEV_SHA_BYPASS:-}" == "YES" ]] && \
+             git -C "${tb_dir}" cat-file -e "FETCH_HEAD:${tool_rel}" 2>/dev/null; then
             git -C "${tb_dir}" checkout -q FETCH_HEAD -- "${tool_rel}"
           fi
           rm -rf "${tb_dir}/.git"
@@ -267,34 +269,26 @@ jobs:
 
           compact_diag() {
             local LC_ALL=C value="$1"
-            value="${value//$'
-'/ }"
-            value="${value//$'
-'/ }"
-            value="${value//$'	'/ }"
+            value="${value//$'\r'/ }"
+            value="${value//$'\n'/ }"
+            value="${value//$'\t'/ }"
             value="${value//[[:cntrl:]]/?}"
             printf '%s' "${value:0:1000}"
           }
           emit_error() {
             local message="$1"
             local LC_ALL=C log_message="${message}"
-            log_message="${log_message//$'
-'/ }"
-            log_message="${log_message//$'
-'/ }"
-            log_message="${log_message//$'	'/ }"
+            log_message="${log_message//$'\r'/ }"
+            log_message="${log_message//$'\n'/ }"
+            log_message="${log_message//$'\t'/ }"
             log_message="${log_message//[[:cntrl:]]/?}"
-            printf 'ERROR: %s
-' "${log_message:0:1200}" >&2
+            printf 'ERROR: %s\n' "${log_message:0:1200}" >&2
             message="${message//%/%25}"
-            message="${message//$'
-'/%0D}"
-            message="${message//$'
-'/%0A}"
+            message="${message//$'\r'/%0D}"
+            message="${message//$'\n'/%0A}"
             message="${message//:/%3A}"
             message="${message//,/%2C}"
-            printf '::error::%s
-' "${message}"
+            printf '::error::%s\n' "${message}"
           }
 
           # Helper that queries GitHub REST API and exposes exact errors on failure.
@@ -326,7 +320,9 @@ jobs:
             r_parse_out="${RUNNER_TEMP:-/tmp}/.run_attempt_parse.txt"
             r_parse_err="${RUNNER_TEMP:-/tmp}/.run_attempt_parse.err"
             if gh_api_get "${run_ep}" "${r_json}" "${r_err}"; then
-              if ! jq -r --arg expected_path "${omd_path}"                 --arg expected_repo "${omd_repo}"                 --arg expected_ref_prefix "${omd_wf}" '
+              if ! jq -r --arg expected_path "${omd_path}" \
+                --arg expected_repo "${omd_repo}" \
+                --arg expected_ref_prefix "${omd_wf}" '
                   if type != "object" then
                     error("expected top-level JSON object")
                   elif (has("referenced_workflows") | not) then
@@ -360,7 +356,8 @@ jobs:
               if [[ -n "${ref_entry}" ]]; then
                 ref_sha="${ref_entry%%|*}"
                 ref_ref="${ref_entry#*|}"
-                if [[ ! "${ref_sha}" =~ ^[0-9a-fA-F]{40}$ ||                       "${ref_ref}" != "${omd_wf}${ref_sha}" ]]; then
+                if [[ ! "${ref_sha}" =~ ^[0-9a-fA-F]{40}$ || \
+                      "${ref_ref}" != "${omd_wf}${ref_sha}" ]]; then
                   rm -f "${r_json}" "${r_err}"
                   emit_error "Caller must pin ${omd_wf}<40-char-SHA> (got ${ref_ref})."
                   exit 1
@@ -372,8 +369,8 @@ jobs:
               fi
             else
               r_diag="$(compact_diag "$(<"${r_err}")")"
-              printf '::warning::Tier 2 API %s failed: %s. Ensure caller grants actions: read; cross-host/GHES callers are unsupported.
-'                 "${run_ep}" "${r_diag:-gh api returned no diagnostic}"
+              printf '::warning::Tier 2 API %s failed: %s. Ensure caller grants actions: read; cross-host/GHES callers are unsupported.\n' \
+                "${run_ep}" "${r_diag:-gh api returned no diagnostic}"
             fi
             rm -f "${r_json}" "${r_err}" "${r_parse_out}" "${r_parse_err}"
           fi
@@ -385,7 +382,8 @@ jobs:
           fi
 
           if [[ ! "${helper_sha}" =~ ^[0-9a-fA-F]{40}$ ]]; then
-            echo "::error::Unable to resolve a 40-char commit SHA for ${omd_repo}."               "Invoke via ${omd_wf}<40-char-SHA> (or set PINNED_OMD_CI_SHA if cloned)."
+            echo "::error::Unable to resolve a 40-char commit SHA for ${omd_repo}." \
+              "Invoke via ${omd_wf}<40-char-SHA> (or set PINNED_OMD_CI_SHA if cloned)."
             exit 1
           fi
 
@@ -449,13 +447,13 @@ jobs:
           cmp_status="$(<"${cmp_parse_out}")"
           rm -f "${cmp_json}" "${cmp_err}" "${cmp_parse_out}" "${cmp_parse_err}"
           if [[ "${cmp_status}" != "identical" && "${cmp_status}" != "behind" ]]; then
-            echo "::error::Helper SHA ${helper_sha} is not merged into"               "${omd_repo}:${def_branch} (compare status=${cmp_status})."
+            echo "::error::Helper SHA ${helper_sha} is not merged into" \
+              "${omd_repo}:${def_branch} (compare status=${cmp_status})."
             exit 1
           fi
 
           echo "INFO: Verified ${omd_repo}@${helper_sha} via ${resolved_via} (${cmp_status})."
-          printf 'helper_sha=%s
-' "${helper_sha}" >> "${GITHUB_OUTPUT}"
+          printf 'helper_sha=%s\n' "${helper_sha}" >> "${GITHUB_OUTPUT}"
 
       # Fetch allowlisted helper script into RUNNER_TEMP via anonymous HTTPS git.
       - name: Fetch allowlisted omd-ci-workflow summary tool
@@ -477,7 +475,8 @@ jobs:
 
           omd_url="${SERVER_URL%/}/NOAA-EMC/omd-ci-workflow.git"
           GIT_TERMINAL_PROMPT=0 git -C "${omd_dir}" init -q
-          GIT_TERMINAL_PROMPT=0 git -C "${omd_dir}" -c protocol.version=2             fetch --no-tags --depth=1 --filter=blob:none "${omd_url}" "${HELPER_SHA}"
+          GIT_TERMINAL_PROMPT=0 git -C "${omd_dir}" -c protocol.version=2 \
+            fetch --no-tags --depth=1 --filter=blob:none "${omd_url}" "${HELPER_SHA}"
 
           fetched_sha="$(git -C "${omd_dir}" rev-parse FETCH_HEAD)"
           if [[ "${fetched_sha,,}" != "${HELPER_SHA,,}" ]]; then
@@ -497,8 +496,7 @@ jobs:
               echo "::error::Invalid SUMMARY_TOOL_SHA256 digest format."
               exit 1
             fi
-            printf '%s  %s
-' "${TOOL_SHA256,,}" "${fetched_tool}" | sha256sum --check --strict
+            printf '%s  %s\n' "${TOOL_SHA256,,}" "${fetched_tool}" | sha256sum --check --strict
           fi
 
       # Restore cached ShellCheck binary read-only on PRs to prevent cache poisoning.
@@ -539,15 +537,15 @@ jobs:
 
           cached_bin="${cache_dir}/shellcheck"
           cached_stamp="${cache_dir}/.shellcheck.sha256"
-          if [[ ! -x "${cached_bin}" || ! -f "${cached_stamp}" ]] ||              ! (cd "${cache_dir}" && sha256sum --check --strict ".shellcheck.sha256" >/dev/null 2>&1); then
+          if [[ ! -x "${cached_bin}" || ! -f "${cached_stamp}" ]] || \
+             ! (cd "${cache_dir}" && sha256sum --check --strict ".shellcheck.sha256" >/dev/null 2>&1); then
             rm -f "${cached_bin}" "${cached_stamp}"
             sc_tar="shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
             sc_tar_path="${extract_dir}/${sc_tar}"
             sc_url="https://github.com/koalaman/shellcheck/releases/download"
             sc_url="${sc_url}/v${SHELLCHECK_VERSION}/${sc_tar}"
             curl -fsSL --retry 3 "${sc_url}" -o "${sc_tar_path}"
-            printf '%s  %s
-' "${SHELLCHECK_SHA256}" "${sc_tar_path}" | sha256sum --check --strict
+            printf '%s  %s\n' "${SHELLCHECK_SHA256}" "${sc_tar_path}" | sha256sum --check --strict
             tar -xJf "${sc_tar_path}" -C "${extract_dir}"
             install -m 0755 "${extract_dir}/shellcheck-v${SHELLCHECK_VERSION}/shellcheck" "${cached_bin}"
             (cd "${cache_dir}" && sha256sum "shellcheck" > ".shellcheck.sha256")
@@ -555,8 +553,7 @@ jobs:
 
           install -m 0755 "${cached_bin}" "${bin_dir}/shellcheck"
           rm -rf "${extract_dir}"
-          printf '%s
-' "${bin_dir}" >> "${GITHUB_PATH}"
+          printf '%s\n' "${bin_dir}" >> "${GITHUB_PATH}"
 
       # Run untrusted policy/target/symlink gates and batched ShellCheck without execution.
       - name: Check Bash scripts and write centralized ci_artifact
@@ -593,10 +590,8 @@ jobs:
           : > "${skip_log}"
           : > "${nco_xml_body}"
           : > "${sc_xml_body}"
-          printf '<?xml version="1.0" encoding="UTF-8"?><checkstyle version="4.3"></checkstyle>
-' > "${xml_out}"
-          printf '<?xml version="1.0" encoding="UTF-8"?><checkstyle version="4.3"></checkstyle>
-' > "${nco_xml}"
+          printf '<?xml version="1.0" encoding="UTF-8"?><checkstyle version="4.3"></checkstyle>\n' > "${xml_out}"
+          printf '<?xml version="1.0" encoding="UTF-8"?><checkstyle version="4.3"></checkstyle>\n' > "${nco_xml}"
 
           # Check if string contains ASCII control bytes in C locale without forking.
           has_cntrl() {
@@ -604,36 +599,47 @@ jobs:
             [[ "${s}" == *[[:cntrl:]]* ]]
           }
 
+          # Scan hex bytes because Bash cannot pass NUL bytes in arguments.
+          has_nul_bytes() {
+            local -a scan_status
+            LC_ALL=C od -An -v -t x1 -- "$1" |
+              LC_ALL=C grep -Eq '(^|[[:space:]])00([[:space:]]|$)'
+            scan_status=( "${PIPESTATUS[@]}" )
+            if (( scan_status[1] == 0 )); then
+              return 0
+            fi
+            if (( scan_status[0] != 0 || scan_status[1] != 1 )); then
+              return 2
+            fi
+            return 1
+          }
+
           # Zero-fork logger stripping CR/LF/control bytes to prevent log injection.
           log_msg() {
             local LC_ALL=C s="$1"
-            s="${s//$'
-'/}"
-            s="${s//$'
-'/ }"
-            s="${s//$'	'/ }"
+            s="${s//$'\r'/}"
+            s="${s//$'\n'/ }"
+            s="${s//$'\t'/ }"
             s="${s//[[:cntrl:]]/?}"
-            printf '%s
-' "${s}"
-            printf '%s
-' "${s}" >> "${ci_log}"
+            printf '%s\n' "${s}"
+            printf '%s\n' "${s}" >> "${ci_log}"
           }
 
           # Zero-fork XML 1.0 attribute escaper via nameref (no subshell per field).
           xml_escape() {
             local -n out_ref="$1"
             local LC_ALL=C s="$2"
-            s="${s//$'
-'/}"
-            s="${s//$'
-'/ }"
-            s="${s//$'	'/ }"
+            s="${s//$'\r'/}"
+            s="${s//$'\n'/ }"
+            s="${s//$'\t'/ }"
             s="${s//[[:cntrl:]]/?}"
             s="${s//&/&amp;}"
             s="${s//</&lt;}"
             s="${s//>/&gt;}"
-            s="${s//"/&quot;}"
-            s="${s//'/&apos;}"
+            local dq='"'
+            local sq="'"
+            s="${s//$dq/&quot;}"
+            s="${s//$sq/&apos;}"
             out_ref="${s}"
           }
 
@@ -645,21 +651,19 @@ jobs:
             xml_escape es "$3"
             xml_escape er "$4"
             xml_escape em "$5"
-            printf '  <file name="%s"><error line="%s" column="1" '               "${ef}" "${el}" >> "${nco_xml_body}"
-            printf 'severity="%s" message="%s" source="NCO.%s"/></file>
-'               "${es}" "${em}" "${er}" >> "${nco_xml_body}"
+            printf '  <file name="%s"><error line="%s" column="1" ' \
+              "${ef}" "${el}" >> "${nco_xml_body}"
+            printf 'severity="%s" message="%s" source="NCO.%s"/></file>\n' \
+              "${es}" "${em}" "${er}" >> "${nco_xml_body}"
           }
 
           # Assemble final nco_conventions.checkstyle.xml and remove temp body.
           finalize_nco_xml() {
             {
-              printf '<?xml version="1.0" encoding="UTF-8"?>
-'
-              printf '<checkstyle version="4.3">
-'
+              printf '<?xml version="1.0" encoding="UTF-8"?>\n'
+              printf '<checkstyle version="4.3">\n'
               cat "${nco_xml_body}"
-              printf '</checkstyle>
-'
+              printf '</checkstyle>\n'
             } > "${nco_xml}"
             rm -f "${nco_xml_body}" "${sc_xml_body}"
           }
@@ -675,55 +679,169 @@ jobs:
             return 0
           }
 
-          # Validate untrusted exclude rule grammar strictly (DIR, EXT, or FILE only).
-          # Rejects traversal, absolute paths, shell metacharacters, or arbitrary code.
+          # Validate relative exclude globs as passive data, never shell code.
+          has_glob_meta() {
+            [[ "$1" == *'*'* || "$1" == *'?'* || "$1" == *'['* || "$1" == *']'* ]]
+          }
+
+          validate_glob_pattern() {
+            local pattern="$1"
+            local component char in_class class_has_member i class_start range_start range_end
+            local posix_class_re='^\[:(alnum|alpha|blank|cntrl|digit|graph|lower|print|punct|space|upper|xdigit):\]'
+            local -a components=()
+            [[ -n "${pattern}" && "${pattern}" != *"//"* ]] || return 1
+            pattern="${pattern%/}"
+            [[ -n "${pattern}" ]] || return 1
+            IFS='/' read -r -a components <<< "${pattern}"
+            for component in "${components[@]}"; do
+              [[ -n "${component}" && "${component}" != "." && "${component}" != ".." ]] || return 1
+              in_class=0
+              class_has_member=0
+              i=0
+              while (( i < ${#component} )); do
+                char="${component:i:1}"
+                if (( in_class == 1 )) && [[ "${char}" == "[" ]]; then
+                  if [[ "${component:i}" =~ ${posix_class_re} ]]; then
+                    class_has_member=1
+                    i=$((i + ${#BASH_REMATCH[0]}))
+                    continue
+                  fi
+                  return 1
+                fi
+                if (( in_class == 1 )) && [[ "${char}" == "-" ]]; then
+                  class_start=1
+                  if [[ "${component:1:1}" == "!" || "${component:1:1}" == "^" ]]; then
+                    class_start=2
+                  fi
+                  if (( i > class_start )) && [[ "${component:i+1:1}" != "]" ]]; then
+                    range_start="${component:i-1:1}"
+                    range_end="${component:i+1:1}"
+                    [[ "${range_start}" != "]" && "${range_end}" != "[" ]] || return 1
+                    [[ "${range_start}" > "${range_end}" ]] && return 1
+                  fi
+                fi
+                case "${char}" in
+                  '[')
+                    (( in_class == 0 )) || return 1
+                    in_class=1
+                    class_has_member=0
+                    ;;
+                  ']')
+                    (( in_class == 1 && class_has_member == 1 )) || return 1
+                    in_class=0
+                    ;;
+                  '!'|'^')
+                    if (( in_class == 1 && class_has_member == 0 )); then
+                      :
+                    elif (( in_class == 1 )); then
+                      class_has_member=1
+                    fi
+                    ;;
+                  *)
+                    (( in_class == 1 )) && class_has_member=1
+                    ;;
+                esac
+                i=$((i + 1))
+              done
+              (( in_class == 0 )) || return 1
+            done
+            return 0
+          }
+
+          # Match slash-separated globs component-wise; * never crosses '/'.
+          # A trailing slash or /* selects the matched directory subtree.
+          glob_path_matches() {
+            local rel_path="$1"
+            local pattern="$2"
+            local subtree=0
+            local i
+            local -a path_parts=() pattern_parts=()
+            if [[ "${pattern}" == */ ]]; then
+              pattern="${pattern%/}"
+              subtree=1
+            fi
+            if [[ "${pattern}" == *"/*" ]]; then
+              pattern="${pattern%"/*"}"
+              subtree=1
+            fi
+            [[ -n "${pattern}" ]] || return 1
+            IFS='/' read -r -a path_parts <<< "${rel_path}"
+            IFS='/' read -r -a pattern_parts <<< "${pattern}"
+            if (( subtree == 1 )); then
+              (( ${#path_parts[@]} >= ${#pattern_parts[@]} )) || return 1
+            else
+              (( ${#path_parts[@]} == ${#pattern_parts[@]} )) || return 1
+            fi
+            for (( i = 0; i < ${#pattern_parts[@]}; i++ )); do
+              [[ "${path_parts[i]}" == ${pattern_parts[i]} ]] || return 1
+            done
+            return 0
+          }
+
+          # Rejects traversal, absolute paths, shell operators, and controls.
           classify_and_validate_exclude_rule() {
             local LC_ALL=C raw="$1"
             local norm="${raw#./}"
             if has_cntrl "${raw}" || [[ "${raw}" == *$' '* ]]; then
               return 1
             fi
-            if [[ "${raw}" == /* || "${norm}" == /* || "${raw}" == *\* ]]; then
+            if [[ "${raw}" == /* || "${norm}" == /* || "${norm}" == *"//"* || \
+                  "${norm}" == *\\* ]]; then
               return 1
             fi
-            if [[ "${norm}" == ".." || "${norm}" == "../"* ||                   "${norm}" == *"/.." || "${norm}" == *"/../"* ||                   "${norm}" == "." || "${norm}" == "./"* || "${norm}" == *"/./"* ]]; then
+            if [[ "${norm}" == ".." || "${norm}" == "../"* || \
+                  "${norm}" == *"/.." || "${norm}" == *"/../"* || \
+                  "${norm}" == "." || "${norm}" == "./"* || \
+                  "${norm}" == *"/." || "${norm}" == *"/./"* ]]; then
               return 1
             fi
-            # Reject shell metacharacters and whitespace inside exclusion patterns.
-            if [[ "${norm}" =~ [\$\`\;\&\|\(\)\<\>\ "'\[\]\?[:space:]] ]]; then
+            # Glob operators are permitted; shell operators and expansions are not.
+            local bad_chars=$'[[:space:]\\$`;&|()<>\"\047]'
+            if [[ "${norm}" =~ ${bad_chars} ]]; then
               return 1
             fi
-            # Class A: Directory rule (<rel_dir>/* or <rel_dir>/)
+            if has_glob_meta "${norm}" && ! validate_glob_pattern "${norm}"; then
+              return 1
+            fi
+            # Preserve the optimized literal directory and extension rules.
             if [[ "${norm}" == *"/*" ]]; then
               local d_part="${norm%"/*"}"
-              [[ -n "${d_part}" && "${d_part}" != *"*" ]] || return 1
-              printf 'DIR'
-              return 0
+              if [[ -n "${d_part}" ]] && ! has_glob_meta "${d_part}"; then
+                printf 'DIR'
+                return 0
+              fi
             fi
             if [[ "${norm}" == *"/" ]]; then
               local d_slash="${norm%"/"}"
-              [[ -n "${d_slash}" && "${d_slash}" != *"*" ]] || return 1
-              printf 'DIR'
-              return 0
+              if [[ -n "${d_slash}" ]] && ! has_glob_meta "${d_slash}"; then
+                printf 'DIR'
+                return 0
+              fi
             fi
-            # Class B: File-type rule (*.<ext> or <rel_dir>/*.<ext>)
+            # Preserve optimized simple extension rules where possible.
             if [[ "${norm}" == "*."* && "${norm}" != *"/"* ]]; then
               local ext_only="${norm#*.}"
-              [[ "${ext_only}" =~ ^[A-Za-z0-9._+-]+$ && "${ext_only}" != *"*" ]] || return 1
-              printf 'EXT'
-              return 0
+              if [[ "${ext_only}" =~ ^[A-Za-z0-9._+-]+$ ]] && \
+                 ! has_glob_meta "${ext_only}"; then
+                printf 'EXT'
+                return 0
+              fi
             fi
             if [[ "${norm}" == *"/*."* ]]; then
               local dir_pfx="${norm%%/*\.*}"
               local scoped_ext="${norm##*/*.}"
-              [[ -n "${dir_pfx}" && "${dir_pfx}" != *"*" ]] || return 1
-              [[ "${scoped_ext}" =~ ^[A-Za-z0-9._+-]+$ && "${scoped_ext}" != *"*" ]] || return 1
-              printf 'EXT'
+              if [[ -n "${dir_pfx}" ]] && ! has_glob_meta "${dir_pfx}" && \
+                 [[ "${scoped_ext}" =~ ^[A-Za-z0-9._+-]+$ ]] && \
+                 ! has_glob_meta "${scoped_ext}"; then
+                printf 'EXT'
+                return 0
+              fi
+            fi
+            if has_glob_meta "${norm}"; then
+              printf 'GLOB'
               return 0
             fi
-            # Class C: Exact relative file path (zero wildcards)
-            if [[ "${norm}" != *"*" ]]; then
-              [[ "${norm}" =~ ^[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*$ ]] || return 1
+            if [[ "${norm}" =~ ^[A-Za-z0-9._+-]+(/[A-Za-z0-9._+-]+)*$ ]]; then
               printf 'FILE'
               return 0
             fi
@@ -742,10 +860,12 @@ jobs:
             if [[ ! -f "${cand_path}" || ! -r "${cand_path}" ]]; then
               if [[ "${sym_flag}" == "1" ]]; then
                 log_msg "FAIL (invalid_symlink_target_type): ${display_path} target is missing or not a regular file"
-                add_nco_finding "${display_path}" "1" "error" "invalid_symlink_target_type"                   "Symlink target is missing, broken, or not a regular file"
+                add_nco_finding "${display_path}" "1" "error" "invalid_symlink_target_type" \
+                  "Symlink target is missing, broken, or not a regular file"
               else
                 log_msg "FAIL (invalid_target_filetype): ${display_path} is not a readable regular file"
-                add_nco_finding "${display_path}" "1" "error" "invalid_target_filetype"                   "Target is not a readable regular file"
+                add_nco_finding "${display_path}" "1" "error" "invalid_target_filetype" \
+                  "Target is not a readable regular file"
               fi
               return 1
             fi
@@ -755,16 +875,30 @@ jobs:
               local tag_name="invalid_target_filetype"
               [[ "${sym_flag}" == "1" ]] && tag_name="invalid_symlink_target_type"
               log_msg "FAIL (${tag_name}): ${display_path} exceeds 10 MiB (${f_size} bytes)"
-              add_nco_finding "${display_path}" "1" "error" "${tag_name}"                 "Target file exceeds 10 MiB safety ceiling"
+              add_nco_finding "${display_path}" "1" "error" "${tag_name}" \
+                "Target file exceeds 10 MiB safety ceiling"
               return 1
             fi
 
             # Reject NUL bytes (binary/executable content) without executing file.
-            if LC_ALL=C grep -q $' ' -- "${cand_path}" 2>/dev/null; then
+            local nul_scan_status=1
+            if has_nul_bytes "${cand_path}"; then
+              nul_scan_status=0
+            else
+              nul_scan_status=$?
+            fi
+            if (( nul_scan_status != 1 )); then
               local tag_name="invalid_target_filetype"
               [[ "${sym_flag}" == "1" ]] && tag_name="invalid_symlink_target_type"
-              log_msg "FAIL (${tag_name}): ${display_path} contains NUL bytes"
-              add_nco_finding "${display_path}" "1" "error" "${tag_name}"                 "Target file contains binary NUL bytes"
+              local issue_message="Target file contains binary NUL bytes"
+              if (( nul_scan_status == 0 )); then
+                log_msg "FAIL (${tag_name}): ${display_path} contains NUL bytes"
+              else
+                log_msg "FAIL (${tag_name}): unable to scan ${display_path} for NUL bytes"
+                issue_message="Unable to verify target file for binary NUL bytes"
+              fi
+              add_nco_finding "${display_path}" "1" "error" "${tag_name}" \
+                "${issue_message}"
               return 1
             fi
 
@@ -775,7 +909,8 @@ jobs:
                 local tag_name="invalid_target_filetype"
                 [[ "${sym_flag}" == "1" ]] && tag_name="invalid_symlink_target_type"
                 log_msg "FAIL (${tag_name}): ${display_path} has disallowed MIME type (${mime_type:-unknown})"
-                add_nco_finding "${display_path}" "1" "error" "${tag_name}"                   "Disallowed MIME type (${mime_type:-unknown}) for target file"
+                add_nco_finding "${display_path}" "1" "error" "${tag_name}" \
+                  "Disallowed MIME type (${mime_type:-unknown}) for target file"
                 return 1
                 ;;
             esac
@@ -784,11 +919,11 @@ jobs:
             if [[ "${sym_flag}" == "1" ]]; then
               local s_line=""
               LC_ALL=C IFS= read -r -n 256 s_line < "${cand_path}" || true
-              s_line="${s_line%$'
-'}"
+              s_line="${s_line%$'\r'}"
               if [[ "${s_line}" == "#!"* ]] && [[ ! "${s_line}" =~ ^#!.*sh([[:space:]]|$) ]]; then
                 log_msg "FAIL (invalid_symlink_target_type): ${display_path} points to non-shell shebang (${s_line})"
-                add_nco_finding "${display_path}" "1" "error" "invalid_symlink_target_type"                   "Symlink target uses non-shell interpreter shebang"
+                add_nco_finding "${display_path}" "1" "error" "invalid_symlink_target_type" \
+                  "Symlink target uses non-shell interpreter shebang"
                 return 1
               fi
             fi
@@ -813,8 +948,10 @@ jobs:
 
           # Fail closed if trusted Python summary helper tool is missing or unreadable.
           tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
-          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" ||                 "${DEV_SHA_BYPASS:-}" == "YES" ]]; then
-            if [[ "${DEV_SHA_BYPASS:-}" == "YES" &&                   "${REPO_FULL}" != "NOAA-EMC/omd-ci-workflow" ]]; then
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
+                "${DEV_SHA_BYPASS:-}" == "YES" ]]; then
+            if [[ "${DEV_SHA_BYPASS:-}" == "YES" && \
+                  "${REPO_FULL}" != "NOAA-EMC/omd-ci-workflow" ]]; then
               log_msg "WARNING (dev_mode): development_mode_sha_bypass=YES; using local ${tool_rel}"
             fi
             if [[ "${EVENT_NAME}" == "pull_request" ]]; then
@@ -830,7 +967,8 @@ jobs:
           fi
           if [[ ! -f "${tool_py}" || ! -r "${tool_py}" ]]; then
             log_msg "FAIL (missing_summary_tool): helper script not found at ${tool_py}"
-            add_nco_finding "${tool_rel}" "1" "error" "missing_summary_tool"               "Required summary helper script is missing or unreadable"
+            add_nco_finding "${tool_rel}" "1" "error" "missing_summary_tool" \
+              "Required summary helper script is missing or unreadable"
             finalize_nco_xml
             log_msg "SUMMARY: bash-check exiting with status 1"
             exit 1
@@ -842,7 +980,8 @@ jobs:
           norm_excl_rel="${excl_rel#./}"
           if ! is_safe_rel_path "${norm_excl_rel}"; then
             log_msg "FAIL (invalid_exclude_path): unsafe exclude_file input (${excl_rel})"
-            add_nco_finding "${excl_rel}" "1" "error" "invalid_exclude_path"               "Unsafe exclude_file path parameter"
+            add_nco_finding "${excl_rel}" "1" "error" "invalid_exclude_path" \
+              "Unsafe exclude_file path parameter"
             finalize_nco_xml
             log_msg "SUMMARY: bash-check exiting with status 1"
             exit 1
@@ -857,7 +996,8 @@ jobs:
           fi
           if [[ -z "${policy_root}" ]]; then
             log_msg "FAIL (policy_root): unable to resolve ${policy_label} policy directory"
-            add_nco_finding "${norm_excl_rel}" "1" "error" "policy_root"               "Unable to resolve ${policy_label} policy directory"
+            add_nco_finding "${norm_excl_rel}" "1" "error" "policy_root" \
+              "Unable to resolve ${policy_label} policy directory"
             finalize_nco_xml
             log_msg "SUMMARY: bash-check exiting with status 1"
             exit 1
@@ -867,18 +1007,30 @@ jobs:
           real_excl=""
           if [[ -e "${cand_excl}" || -L "${cand_excl}" ]]; then
             real_excl="$(realpath -e -- "${cand_excl}" 2>/dev/null || true)"
-            if [[ -z "${real_excl}" || "${real_excl}" != "${policy_root}/"* ||                   ! -f "${real_excl}" || ! -r "${real_excl}" ]]; then
+            if [[ -z "${real_excl}" || "${real_excl}" != "${policy_root}/"* || \
+                  ! -f "${real_excl}" || ! -r "${real_excl}" ]]; then
               log_msg "FAIL (invalid_exclude_file): unsafe or unreadable ${norm_excl_rel}"
-              add_nco_finding "${norm_excl_rel}" "1" "error" "invalid_exclude_file"                 "Exclusion file is unreadable, not a regular file, or escapes policy root"
+              add_nco_finding "${norm_excl_rel}" "1" "error" "invalid_exclude_file" \
+                "Exclusion file is unreadable, not a regular file, or escapes policy root"
               finalize_nco_xml
               log_msg "SUMMARY: bash-check exiting with status 1"
               exit 1
             fi
             excl_size="$(stat -c '%s' -- "${real_excl}" 2>/dev/null || echo 0)"
             excl_mime="$(file --brief --mime-type -- "${real_excl}" 2>/dev/null || true)"
-            if (( excl_size > 1048576 )) || LC_ALL=C grep -q $' ' -- "${real_excl}" 2>/dev/null ||                [[ "${excl_mime}" != text/* && "${excl_mime}" != "inode/x-empty" ]]; then
-              log_msg "FAIL (invalid_exclude_rule): exclude file fails size/NUL/MIME check (${norm_excl_rel})"
-              add_nco_finding "${norm_excl_rel}" "1" "error" "invalid_exclude_rule"                 "Untrusted exclude file exceeds 1 MiB, contains NULs, or is non-text"
+            excl_nul_status=1
+            if (( excl_size <= 1048576 )); then
+              if has_nul_bytes "${real_excl}"; then
+                excl_nul_status=0
+              else
+                excl_nul_status=$?
+              fi
+            fi
+            if (( excl_size > 1048576 || excl_nul_status != 1 )) || \
+               [[ "${excl_mime}" != text/* && "${excl_mime}" != "inode/x-empty" ]]; then
+              log_msg "FAIL (invalid_exclude_rule): exclude file failed size/NUL/MIME validation (${norm_excl_rel})"
+              add_nco_finding "${norm_excl_rel}" "1" "error" "invalid_exclude_rule" \
+                "Untrusted exclude file exceeds 1 MiB, contains NULs, fails NUL scanning, or is non-text"
               finalize_nco_xml
               log_msg "SUMMARY: bash-check exiting with status 1"
               exit 1
@@ -886,16 +1038,19 @@ jobs:
             log_msg "POLICY_SOURCE: ${policy_label} (${norm_excl_rel})"
           else
             log_msg "FAIL (missing_exclude_file): required exclude_file not found (${norm_excl_rel})"
-            add_nco_finding "${norm_excl_rel}" "1" "error" "missing_exclude_file"               "Required exclude_file was not found (${norm_excl_rel})"
+            add_nco_finding "${norm_excl_rel}" "1" "error" "missing_exclude_file" \
+              "Required exclude_file was not found (${norm_excl_rel})"
             finalize_nco_xml
             log_msg "SUMMARY: bash-check exiting with status 1"
             exit 1
           fi
 
           # Validate every colon-delimited ShellCheck -P source_path entry.
-          if [[ -z "${SOURCE_PATH}" || "${SOURCE_PATH}" == *"::"* ||                 "${SOURCE_PATH}" == :* || "${SOURCE_PATH}" == *: ]]; then
+          if [[ -z "${SOURCE_PATH}" || "${SOURCE_PATH}" == *"::"* || \
+                "${SOURCE_PATH}" == :* || "${SOURCE_PATH}" == *: ]]; then
             log_msg "FAIL (invalid_source_path): malformed source_path (${SOURCE_PATH})"
-            add_nco_finding "source_path" "1" "error" "invalid_source_path"               "Malformed ShellCheck source_path input"
+            add_nco_finding "source_path" "1" "error" "invalid_source_path" \
+              "Malformed ShellCheck source_path input"
             finalize_nco_xml
             log_msg "SUMMARY: bash-check exiting with status 1"
             exit 1
@@ -906,7 +1061,8 @@ jobs:
             sp_target="$(realpath -m -- "${ws_root}/${sp_item#./}" 2>/dev/null || true)"
             if ! is_safe_rel_path "${sp_item}" || [[ -z "${sp_target}" || "${sp_target}" != "${ws_root}/"* ]]; then
               log_msg "FAIL (invalid_source_path): unsafe source_path segment (${sp_item})"
-              add_nco_finding "source_path" "1" "error" "invalid_source_path"                 "Unsafe ShellCheck source_path entry (${sp_item})"
+              add_nco_finding "source_path" "1" "error" "invalid_source_path" \
+                "Unsafe ShellCheck source_path entry (${sp_item})"
               finalize_nco_xml
               log_msg "SUMMARY: bash-check exiting with status 1"
               exit 1
@@ -921,46 +1077,37 @@ jobs:
 
           if [[ "${EVENT_NAME}" == "push" || "${EVENT_NAME}" == "workflow_dispatch" ]]; then
             ci_pfx='(^|[[:space:]#])(ci[-_]ignore|ci[-_]skip)[[:space:]]*[:=][[:space:]]*[^#]*'
-            if printf '%s
-' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}bash_shellcheck"; then
+            if printf '%s\n' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}bash_shellcheck"; then
               run_shellcheck=0
               log_msg "GLOBAL_SKIP: bash_shellcheck | REASON: trusted commit directive"
             fi
-            if printf '%s
-' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}shebang_script"; then
+            if printf '%s\n' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}shebang_script"; then
               run_shebang=0
               log_msg "GLOBAL_SKIP: shebang_script | REASON: trusted commit directive"
             fi
-            if printf '%s
-' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}bash_setx"; then
+            if printf '%s\n' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}bash_setx"; then
               run_setx=0
               log_msg "GLOBAL_SKIP: bash_setx | REASON: trusted commit directive"
             fi
-            if printf '%s
-' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}bash_exitzero"; then
+            if printf '%s\n' "${COMMIT_MSG}" | grep -Eiq -- "${ci_pfx}bash_exitzero"; then
               run_exitzero=0
               log_msg "GLOBAL_SKIP: bash_exitzero | REASON: trusted commit directive"
             fi
           else
-            label_lines="$(printf '%s' "${PR_LABELS}" | tr ',' '
-')"
-            if printf '%s
-' "${label_lines}" | grep -ixq -- "ci-override:bash_shellcheck"; then
+            label_lines="$(printf '%s' "${PR_LABELS}" | tr ',' '\n')"
+            if printf '%s\n' "${label_lines}" | grep -ixq -- "ci-override:bash_shellcheck"; then
               run_shellcheck=0
               log_msg "GLOBAL_SKIP: bash_shellcheck | REASON: maintainer label ci-override:bash_shellcheck"
             fi
-            if printf '%s
-' "${label_lines}" | grep -ixq -- "ci-override:shebang_script"; then
+            if printf '%s\n' "${label_lines}" | grep -ixq -- "ci-override:shebang_script"; then
               run_shebang=0
               log_msg "GLOBAL_SKIP: shebang_script | REASON: maintainer label ci-override:shebang_script"
             fi
-            if printf '%s
-' "${label_lines}" | grep -ixq -- "ci-override:bash_setx"; then
+            if printf '%s\n' "${label_lines}" | grep -ixq -- "ci-override:bash_setx"; then
               run_setx=0
               log_msg "GLOBAL_SKIP: bash_setx | REASON: maintainer label ci-override:bash_setx"
             fi
-            if printf '%s
-' "${label_lines}" | grep -ixq -- "ci-override:bash_exitzero"; then
+            if printf '%s\n' "${label_lines}" | grep -ixq -- "ci-override:bash_exitzero"; then
               run_exitzero=0
               log_msg "GLOBAL_SKIP: bash_exitzero | REASON: maintainer label ci-override:bash_exitzero"
             fi
@@ -981,26 +1128,27 @@ jobs:
 
           # Stateless workspace symlink scan (retains zero symlink paths in Bash memory).
           sym_rc_file="${RUNNER_TEMP:-/tmp}/.nco_sym_rc"
-          printf '0
-' > "${sym_rc_file}"
+          printf '0\n' > "${sym_rc_file}"
           while IFS= read -r -d '' sym_path; do
             norm_sym="${sym_path#./}"
             if has_cntrl "${norm_sym}"; then
               log_msg "FAIL (security_filename): symlink contains control characters (${norm_sym})"
-              add_nco_finding "${norm_sym}" "1" "error" "security_filename"                 "Symlink filename contains forbidden control characters"
+              add_nco_finding "${norm_sym}" "1" "error" "security_filename" \
+                "Symlink filename contains forbidden control characters"
               failed=1
               continue
             fi
             sym_resolved="$(realpath -m -- "${sym_path}" 2>/dev/null || true)"
-            if [[ -z "${sym_resolved}" ||                   ( "${sym_resolved}" != "${ws_root}" && "${sym_resolved}" != "${ws_root}/"* ) ]]; then
+            if [[ -z "${sym_resolved}" || \
+                  ( "${sym_resolved}" != "${ws_root}" && "${sym_resolved}" != "${ws_root}/"* ) ]]; then
               log_msg "SKIPPED_FILE: ${norm_sym} | REASON: security_symlink_outside_workspace"
               log_msg "FAIL (security_symlink): ${norm_sym} points outside workspace"
-              add_nco_finding "${norm_sym}" "1" "error" "security_symlink"                 "Symlink points outside workspace"
+              add_nco_finding "${norm_sym}" "1" "error" "security_symlink" \
+                "Symlink points outside workspace"
               failed=1
             fi
           done < <(
-            find . "${sym_prune_args[@]}" -prune -o -type l -print0 || printf '%s
-' "$?" > "${sym_rc_file}"
+            find . "${sym_prune_args[@]}" -prune -o -type l -print0 || printf '%s\n' "$?" > "${sym_rc_file}"
           )
           find_sym_rc="$(<"${sym_rc_file}")"
           rm -f "${sym_rc_file}"
@@ -1012,27 +1160,27 @@ jobs:
             exit 1
           fi
 
-          # Parse untrusted exclude manifest strictly as passive DIR/EXT/FILE data.
+          # Parse untrusted exclude manifest strictly as passive pattern data.
           declare -a exclude_dirs=()
           declare -a exclude_exts=()
+          declare -a exclude_globs=()
           declare -A exclude_file_map=()
           set -f
           if [[ -n "${real_excl}" ]]; then
             while IFS= read -r raw_pat || [[ -n "${raw_pat}" ]]; do
-              pat="${raw_pat%$'
-'}"
+              pat="${raw_pat%$'\r'}"
               pat="${pat#"${pat%%[![:space:]]*}"}"
               pat="${pat%"${pat##*[![:space:]]}"}"
               [[ -z "${pat}" || "${pat}" == \#* ]] && continue
               rule_class=""
               if ! rule_class="$(classify_and_validate_exclude_rule "${pat}")"; then
                 log_msg "FAIL (invalid_exclude_rule): disallowed exclusion rule (${pat})"
-                add_nco_finding "${norm_excl_rel}" "1" "error" "invalid_exclude_rule"                   "Disallowed exclusion rule syntax (${pat})"
+                add_nco_finding "${norm_excl_rel}" "1" "error" "invalid_exclude_rule" \
+                  "Disallowed exclusion rule syntax (${pat})"
                 failed=1
                 continue
               fi
-              printf '%s
-' "${pat}" >> "${excl_log}"
+              printf '%s\n' "${pat}" >> "${excl_log}"
               log_msg "EXCLUDED_RULE: type=${rule_class} | pattern=${pat}"
               norm_pat="${pat#./}"
               if [[ "${rule_class}" == "DIR" ]]; then
@@ -1041,8 +1189,10 @@ jobs:
                 exclude_dirs+=("${d_clean}")
               elif [[ "${rule_class}" == "EXT" ]]; then
                 exclude_exts+=("${norm_pat}")
-              else
+              elif [[ "${rule_class}" == "FILE" ]]; then
                 exclude_file_map["${norm_pat}"]="${pat}"
+              else
+                exclude_globs+=("${norm_pat}")
               fi
             done < "${real_excl}"
           fi
@@ -1069,10 +1219,11 @@ jobs:
             local b_err="${RUNNER_TEMP:-/tmp}/.sc_batch.stderr"
             : > "${b_xml}"
             : > "${b_err}"
-            shellcheck --norc --shell=bash --enable=all --exclude="${SC_EXC}"               -P "${SOURCE_PATH}" -f checkstyle "${sc_batch[@]}"               > "${b_xml}" 2> "${b_err}" || b_rc=$?
+            shellcheck --norc --shell=bash --enable=all --exclude="${SC_EXC}" \
+              -P "${SOURCE_PATH}" -f checkstyle "${sc_batch[@]}" \
+              > "${b_xml}" 2> "${b_err}" || b_rc=$?
             if [[ -s "${b_err}" ]]; then
-              log_msg "WARNING (tool_stderr): source=ShellCheck | $(tr '
-' ' ' < "${b_err}")"
+              log_msg "WARNING (tool_stderr): source=ShellCheck | $(tr '\n' ' ' < "${b_err}")"
             fi
             if [[ -s "${b_xml}" ]] && grep -q '<checkstyle' "${b_xml}" 2>/dev/null; then
               awk '{
@@ -1082,7 +1233,8 @@ jobs:
                 if ($0 !~ /^[[:space:]]*$/) print;
               }' "${b_xml}" >> "${sc_xml_body}"
             elif (( b_rc != 0 )); then
-              add_nco_finding "shellcheck" "1" "error" "bash_shellcheck_exec"                 "ShellCheck exited (${b_rc}) without valid Checkstyle XML output"
+              add_nco_finding "shellcheck" "1" "error" "bash_shellcheck_exec" \
+                "ShellCheck exited (${b_rc}) without valid Checkstyle XML output"
             fi
             rm -f "${b_xml}" "${b_err}"
             if (( b_rc != 0 )); then
@@ -1102,7 +1254,19 @@ jobs:
           cand_raw="${RUNNER_TEMP:-/tmp}/.nco_candidates.raw"
           cand_sorted="${RUNNER_TEMP:-/tmp}/.nco_candidates.sorted"
           find_cand_rc=0
-          find . "${prune_args[@]}" -prune -o \( -type f -o -type l \)             -not -iname '*.lua' -not -iname '*.yml' -not -iname '*.yaml'             -not -iname '*.j2' -not -iname '*.py' -not -iname '*.md'             -not -iname '*.rst' -not -iname '*.txt' -not -iname '*.json'             -not -iname '*.xml' -not -iname '*.f' -not -iname '*.f90'             -not -iname '*.c' -not -iname '*.cc' -not -iname '*.cpp'             -not -iname '*.h' -not -iname '*.hpp' -not -iname '*.cmake'             -not -iname '*.o' -not -iname '*.a' -not -iname '*.so'             -not -iname '*.mod' -not -iname '*.nc' -not -iname '*.grb*'             -not -iname '*.bufr*' -not -iname '*.png' -not -iname '*.jpg'             -not -iname '*.pdf' -not -iname '*.tar*' -not -iname '*.gz'             -not -iname '*.xz' -not -iname '*.zip'             -print0 > "${cand_raw}" || find_cand_rc=$?
+          find . "${prune_args[@]}" -prune -o \( -type f -o -type l \) \
+            -not -iname '*.lua' -not -iname '*.yml' -not -iname '*.yaml' \
+            -not -iname '*.j2' -not -iname '*.py' -not -iname '*.md' \
+            -not -iname '*.rst' -not -iname '*.txt' -not -iname '*.json' \
+            -not -iname '*.xml' -not -iname '*.f' -not -iname '*.f90' \
+            -not -iname '*.c' -not -iname '*.cc' -not -iname '*.cpp' \
+            -not -iname '*.h' -not -iname '*.hpp' -not -iname '*.cmake' \
+            -not -iname '*.o' -not -iname '*.a' -not -iname '*.so' \
+            -not -iname '*.mod' -not -iname '*.nc' -not -iname '*.grb*' \
+            -not -iname '*.bufr*' -not -iname '*.png' -not -iname '*.jpg' \
+            -not -iname '*.pdf' -not -iname '*.tar*' -not -iname '*.gz' \
+            -not -iname '*.xz' -not -iname '*.zip' \
+            -print0 > "${cand_raw}" || find_cand_rc=$?
           if (( find_cand_rc != 0 )); then
             rm -f "${cand_raw}" "${cand_sorted}"
             log_msg "FAIL (find_candidates): candidate file discovery exited with ${find_cand_rc}"
@@ -1117,7 +1281,8 @@ jobs:
           if (( sort_cand_rc != 0 )); then
             rm -f "${cand_sorted}"
             log_msg "FAIL (sort_candidates): candidate path sorting exited with ${sort_cand_rc}"
-            add_nco_finding "." "1" "error" "sort_candidates"               "Candidate path sorting failed (exit ${sort_cand_rc})"
+            add_nco_finding "." "1" "error" "sort_candidates" \
+              "Candidate path sorting failed (exit ${sort_cand_rc})"
             finalize_nco_xml
             log_msg "SUMMARY: bash-check exiting with status 1"
             exit 1
@@ -1125,6 +1290,49 @@ jobs:
 
           # Stream candidates from disk; validate file/symlink types without executing code.
           eligible_target_files=0
+          awk_script_path="${RUNNER_TEMP:-/tmp}/.nco_scan_script.awk"
+          cat << 'EOF_AWK' > "${awk_script_path}"
+            BEGIN {
+              has_setx = 0
+              last_code = ""
+              last_line = 1
+              skip_all = 0
+              skip_sc = 0
+              skip_sb = 0
+              skip_sx = 0
+              skip_ez = 0
+            }
+            {
+              line = $0
+              sub(/\r$/, "", line)
+              if (line ~ /^[[:space:]]*#[[:space:]]*(ci-ignore|ci-skip|shellcheck[[:space:]]+disable)[[:space:]:=]/) {
+                trimmed = line
+                sub(/^[[:space:]]+/, "", trimmed)
+                printf "SKIP_LINE %d %s\n", NR, trimmed
+                low = tolower(trimmed)
+                if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*all([[:space:],]|$)/) skip_all = 1
+                if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_shellcheck/) skip_sc = 1
+                if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*shebang_script/) skip_sb = 1
+                if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_setx/) skip_sx = 1
+                if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_exitzero/) skip_ez = 1
+              }
+              clean = line
+              sub(/#.*/, "", clean)
+              if (clean ~ /(^|[;[:space:]])set([[:space:]]+|$)/ &&
+                  clean ~ /(-[a-zA-Z0-9]*x[a-zA-Z0-9]*|-o[[:space:]]+xtrace)/) {
+                has_setx = 1
+              }
+              if (clean !~ /^[[:space:]]*$/) {
+                last_code = clean
+                last_line = NR
+              }
+            }
+            END {
+              printf "META %d %d %d %d %d %d %d %s\n",
+                has_setx, skip_all, skip_sc, skip_sb, skip_sx, skip_ez, last_line, last_code
+            }
+          EOF_AWK
+
           while IFS= read -r -d '' file; do
             norm_file="${file#./}"
             is_sym=0
@@ -1134,28 +1342,30 @@ jobs:
               is_sym=1
               has_cntrl "${norm_file}" && continue
               sym_chk="$(realpath -m -- "${file}" 2>/dev/null || true)"
-              if [[ -z "${sym_chk}" ||                     ( "${sym_chk}" != "${ws_root}" && "${sym_chk}" != "${ws_root}/"* ) ]]; then
+              if [[ -z "${sym_chk}" || \
+                    ( "${sym_chk}" != "${ws_root}" && "${sym_chk}" != "${ws_root}/"* ) ]]; then
                 continue
               fi
               real_target="$(realpath -e -- "${file}" 2>/dev/null || true)"
               if [[ -z "${real_target}" || "${real_target}" != "${ws_root}/"* ]]; then
                 log_msg "FAIL (invalid_symlink_target_type): ${norm_file} broken or outside workspace"
-                add_nco_finding "${norm_file}" "1" "error" "invalid_symlink_target_type"                   "Symlink target is broken or escapes workspace"
+                add_nco_finding "${norm_file}" "1" "error" "invalid_symlink_target_type" \
+                  "Symlink target is broken or escapes workspace"
                 failed=1
                 continue
               fi
               scan_path="${real_target}"
             elif has_cntrl "${norm_file}"; then
               log_msg "FAIL (security_filename): path contains control characters (${norm_file})"
-              add_nco_finding "${norm_file}" "1" "error" "security_filename"                 "Filename contains forbidden control characters"
+              add_nco_finding "${norm_file}" "1" "error" "security_filename" \
+                "Filename contains forbidden control characters"
               failed=1
               continue
             fi
 
             if [[ -n "${exclude_file_map[${norm_file}]+x}" ]]; then
               matched_rule="${exclude_file_map[${norm_file}]}"
-              printf 'MATCHED_FILE: %s (pattern: %s)
-' "${norm_file}" "${matched_rule}" >> "${excl_log}"
+              printf 'MATCHED_FILE: %s (pattern: %s)\n' "${norm_file}" "${matched_rule}" >> "${excl_log}"
               log_msg "SKIPPED_FILE: ${norm_file} | REASON: exclude_file_list (${matched_rule})"
               continue
             fi
@@ -1167,8 +1377,7 @@ jobs:
                 sfx="${norm_ext#\*}"
                 if [[ "${norm_file}" == *"${sfx}" ]]; then
                   ext_matched=1
-                  printf 'MATCHED_FILE: %s (pattern: %s)
-' "${norm_file}" "${ext_rule}" >> "${excl_log}"
+                  printf 'MATCHED_FILE: %s (pattern: %s)\n' "${norm_file}" "${ext_rule}" >> "${excl_log}"
                   log_msg "SKIPPED_FILE: ${norm_file} | REASON: exclude_file_list (${ext_rule})"
                   break
                 fi
@@ -1177,14 +1386,24 @@ jobs:
                 e_sfx=".${norm_ext##*/*.}"
                 if [[ "${norm_file}" == "${e_dir}/"* && "${norm_file}" == *"${e_sfx}" ]]; then
                   ext_matched=1
-                  printf 'MATCHED_FILE: %s (pattern: %s)
-' "${norm_file}" "${ext_rule}" >> "${excl_log}"
+                  printf 'MATCHED_FILE: %s (pattern: %s)\n' "${norm_file}" "${ext_rule}" >> "${excl_log}"
                   log_msg "SKIPPED_FILE: ${norm_file} | REASON: exclude_file_list (${ext_rule})"
                   break
                 fi
               fi
             done
             (( ext_matched == 1 )) && continue
+
+            glob_matched=0
+            for glob_rule in "${exclude_globs[@]}"; do
+              if glob_path_matches "${norm_file}" "${glob_rule}"; then
+                glob_matched=1
+                printf 'MATCHED_FILE: %s (pattern: %s)\n' "${norm_file}" "${glob_rule}" >> "${excl_log}"
+                log_msg "SKIPPED_FILE: ${norm_file} | REASON: exclude_file_list (${glob_rule})"
+                break
+              fi
+            done
+            (( glob_matched == 1 )) && continue
 
             # Fast-path Bash pattern and bounded 256-byte line-1 shebang check.
             is_pattern_match=0
@@ -1197,8 +1416,7 @@ jobs:
 
             first_line=""
             LC_ALL=C IFS= read -r -n 256 first_line < "${scan_path}" || true
-            first_line="${first_line%$'
-'}"
+            first_line="${first_line%$'\r'}"
             is_shebang_match=0
             if [[ "${first_line}" =~ ^#!.*sh([[:space:]]|$) ]]; then
               is_shebang_match=1
@@ -1217,39 +1435,11 @@ jobs:
 
             # Extract inline skip directives, set -x, and trailing code line in one awk pass.
             awk_rc=0
-            awk_out="$(awk '
-              BEGIN { has_setx=0; last_code=""; last_line=1;
-                      skip_all=0; skip_sc=0; skip_sb=0; skip_sx=0; skip_ez=0; }
-              {
-                line = $0; sub(/
-$/, "", line);
-                if (line ~ /^[[:space:]]*#[[:space:]]*(ci-ignore|ci-skip|shellcheck[[:space:]]+disable)[[:space:]:=]/) {
-                  trimmed = line; sub(/^[[:space:]]+/, "", trimmed);
-                  printf "SKIP_LINE%d%s
-", NR, trimmed;
-                  low = tolower(trimmed);
-                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*all([[:space:],]|$)/) skip_all = 1;
-                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_shellcheck/) skip_sc = 1;
-                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*shebang_script/) skip_sb = 1;
-                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_setx/) skip_sx = 1;
-                  if (low ~ /^#[[:space:]]*(ci-ignore|ci-skip):.*bash_exitzero/) skip_ez = 1;
-                }
-                clean = line; sub(/#.*/, "", clean);
-                if (clean ~ /(^|[;[:space:]])set([[:space:]]+|$)/ &&
-                    clean ~ /(-[a-zA-Z0-9]*x[a-zA-Z0-9]*|-o[[:space:]]+xtrace)/) {
-                  has_setx = 1;
-                }
-                if (clean !~ /^[[:space:]]*$/) { last_code = clean; last_line = NR; }
-              }
-              END {
-                printf "META%d%d%d%d%d%d%d%s
-",
-                  has_setx, skip_all, skip_sc, skip_sb, skip_sx, skip_ez, last_line, last_code;
-              }
-            ' "${scan_path}")" || awk_rc=$?
+            awk_out="$(awk -f "${awk_script_path}" "${scan_path}")" || awk_rc=$?
             if (( awk_rc != 0 )); then
               log_msg "FAIL (awk_scan): failed reading ${norm_file} (exit ${awk_rc})"
-              add_nco_finding "${norm_file}" "1" "error" "awk_scan"                 "Failed scanning script metadata (awk exit ${awk_rc})"
+              add_nco_finding "${norm_file}" "1" "error" "awk_scan" \
+                "Failed scanning script metadata (awk exit ${awk_rc})"
               failed=1
               continue
             fi
@@ -1263,7 +1453,7 @@ $/, "", line);
             last_line=1
             last_code=""
             declare -a file_skip_lines=()
-            while IFS=$'' read -r tag col1 col2 col3 col4 col5 col6 col7 col8; do
+            while IFS=$' ' read -r tag col1 col2 col3 col4 col5 col6 col7 col8; do
               if [[ "${tag}" == "SKIP_LINE" ]]; then
                 file_skip_lines+=("${col1}:${col2}")
               elif [[ "${tag}" == "META" ]]; then
@@ -1281,8 +1471,7 @@ $/, "", line);
             for sl in "${file_skip_lines[@]}"; do
               sl_num="${sl%%:*}"
               sl_txt="${sl#*:}"
-              printf '%s:%s:%s
-' "${norm_file}" "${sl_num}" "${sl_txt}" >> "${skip_log}"
+              printf '%s:%s:%s\n' "${norm_file}" "${sl_num}" "${sl_txt}" >> "${skip_log}"
               log_msg "SKIPPED_LINE: ${norm_file}:${sl_num} | DIRECTIVE: ${sl_txt}"
             done
 
@@ -1307,7 +1496,8 @@ $/, "", line);
               trimmed_first="${first_line%"${first_line##*[![:space:]]}"}"
               if [[ "${trimmed_first}" != "#!/bin/bash" ]]; then
                 log_msg "FAIL (shebang_script): ${norm_file}:1 expected #!/bin/bash"
-                add_nco_finding "${norm_file}" "1" "error" "shebang_script"                   "Expected #!/bin/bash on line 1"
+                add_nco_finding "${norm_file}" "1" "error" "shebang_script" \
+                  "Expected #!/bin/bash on line 1"
                 failed=1
               fi
             else
@@ -1318,7 +1508,8 @@ $/, "", line);
               active_checks+=("bash_setx")
               if (( has_setx == 0 )); then
                 log_msg "FAIL (bash_setx): ${norm_file}:1 missing set -x / -o xtrace"
-                add_nco_finding "${norm_file}" "1" "error" "bash_setx"                   "Missing set -x or set -o xtrace"
+                add_nco_finding "${norm_file}" "1" "error" "bash_setx" \
+                  "Missing set -x or set -o xtrace"
                 failed=1
               fi
             else
@@ -1329,7 +1520,8 @@ $/, "", line);
               active_checks+=("bash_exitzero")
               if [[ "${last_code}" =~ ^[[:space:]]*exit[[:space:]]+0([[:space:]]*|;.*)?$ ]]; then
                 log_msg "FAIL (bash_exitzero): ${norm_file}:${last_line} ends with exit 0"
-                add_nco_finding "${norm_file}" "${last_line}" "error" "bash_exitzero"                   "Unconditional trailing exit 0 is forbidden"
+                add_nco_finding "${norm_file}" "${last_line}" "error" "bash_exitzero" \
+                  "Unconditional trailing exit 0 is forbidden"
                 failed=1
               fi
             else
@@ -1338,7 +1530,7 @@ $/, "", line);
 
             log_msg "CHECKED_FILE: ${norm_file} | CHECKS: ${active_checks[*]:-none}"
           done < "${cand_sorted}"
-          rm -f "${cand_sorted}"
+          rm -f "${cand_sorted}" "${awk_script_path}"
           if (( eligible_target_files == 0 )); then
             log_msg "NO_TARGETS: No eligible Bash target files remained after selection and exclusions; checks were skipped"
           fi
@@ -1347,13 +1539,10 @@ $/, "", line);
           run_shellcheck_batch
           if (( sc_had_files == 1 )); then
             {
-              printf '<?xml version="1.0" encoding="UTF-8"?>
-'
-              printf '<checkstyle version="4.3">
-'
+              printf '<?xml version="1.0" encoding="UTF-8"?>\n'
+              printf '<checkstyle version="4.3">\n'
               cat "${sc_xml_body}"
-              printf '</checkstyle>
-'
+              printf '</checkstyle>\n'
             } > "${xml_out}"
             if (( sc_any_fail != 0 )); then
               log_msg "FAIL (bash_shellcheck): shellcheck exited with code ${sc_any_fail}"
@@ -1380,15 +1569,18 @@ $/, "", line);
           [[ -d "${src_dir}" ]] || exit 0
           rel_dir="${MIRROR_DIR#./}"
           rel_dir="${rel_dir%/}"
-          if [[ -z "${rel_dir}" || "${rel_dir}" == "." ||                 "${rel_dir}" == /* || "${rel_dir}" == *\* ]]; then
+          if [[ -z "${rel_dir}" || "${rel_dir}" == "." || \
+                "${rel_dir}" == /* || "${rel_dir}" == *\* ]]; then
             echo "::error::workspace_artifact_dir must be a safe relative path."
             exit 1
           fi
-          if [[ "${rel_dir}" == ".." || "${rel_dir}" == "../"* ||                 "${rel_dir}" == *"/.." || "${rel_dir}" == *"/../"* ]]; then
+          if [[ "${rel_dir}" == ".." || "${rel_dir}" == "../"* || \
+                "${rel_dir}" == *"/.." || "${rel_dir}" == *"/../"* ]]; then
             echo "::error::workspace_artifact_dir cannot contain '..'."
             exit 1
           fi
-          if [[ "${rel_dir}" == ".git" || "${rel_dir}" == ".git/"* ||                 "${rel_dir}" == *"/.git" || "${rel_dir}" == *"/.git/"* ]]; then
+          if [[ "${rel_dir}" == ".git" || "${rel_dir}" == ".git/"* || \
+                "${rel_dir}" == *"/.git" || "${rel_dir}" == *"/.git/"* ]]; then
             echo "::error::workspace_artifact_dir cannot target .git."
             exit 1
           fi
@@ -1408,10 +1600,8 @@ $/, "", line);
             exit 1
           fi
           if [[ -f "${ci_log}" ]]; then
-            printf 'MIRRORED_ARTIFACT: %s
-' "${rel_dir}"
-            printf 'MIRRORED_ARTIFACT: %s
-' "${rel_dir}" >> "${ci_log}"
+            printf 'MIRRORED_ARTIFACT: %s\n' "${rel_dir}"
+            printf 'MIRRORED_ARTIFACT: %s\n' "${rel_dir}" >> "${ci_log}"
           fi
           find "${src_dir}" -maxdepth 1 -type f -exec cp -f -- {} "${real_target}/" \;
 
@@ -1432,7 +1622,8 @@ $/, "", line);
           summary_md="${RUNNER_TEMP:-/tmp}/bash_step_summary.md"
           tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
 
-          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" ||                 "${DEV_SHA_BYPASS:-}" == "YES" ]]; then
+          if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
+                "${DEV_SHA_BYPASS:-}" == "YES" ]]; then
             if [[ "${EVENT_NAME}" == "pull_request" ]]; then
               tool_py="${RUNNER_TEMP:-/tmp}/trusted_base/${tool_rel}"
               if [[ ! -f "${tool_py}" && "${PR_HEAD_REPO}" == "${REPO_FULL}" ]]; then

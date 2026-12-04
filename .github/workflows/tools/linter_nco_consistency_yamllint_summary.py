@@ -2,7 +2,7 @@
 """Render sanitized GitHub Step Summary Markdown from ci_artifact_yamllint.
 
 Release Version: pillar_1_5_ci_1203_0951
-Canonical Location: https://github.com/NOAA-EMC/omd-ci-workflow
+Canonical Repository: NOAA-EMC/omd-ci-workflow
 
 Parses ci_artifact_yamllint.log, excluded_files_from_list.txt,
 inline_skipped_directives.txt, and yamllint.checkstyle.xml under strict
@@ -48,7 +48,7 @@ MAX_AUDIT_LIST_ITEMS = 200
 # Decision: encode all ASCII Markdown punctuation characters via &#ord;.
 # Justification: prevents table pipe breakouts, spoofed links, emphasis,
 # or inline HTML injection from untrusted filenames and skip comments.
-MARKDOWN_PUNCTUATION = frozenset("!#$%()*+,-./:;=?@[\]^_`{|}~")
+MARKDOWN_PUNCTUATION = frozenset("!#$%()*+,-./:;=?@[]^_`{|}~")
 
 # Logic: lint failure tags represented in Checkstyle XML findings table;
 # operational/security failures are surfaced under ### Execution Failures.

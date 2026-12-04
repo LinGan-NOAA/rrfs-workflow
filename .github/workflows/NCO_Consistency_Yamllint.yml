@@ -3,7 +3,7 @@
 # NOAA/NWS/Office of Modeling and Development (OMD)
 # Central Reusable Workflow: Pillar 5 - Yamllint Consistency CI
 # Release Version: pillar_1_5_ci_1203_0951
-# Canonical Location: https://github.com/NOAA-EMC/omd-ci-workflow
+# Canonical Repository: NOAA-EMC/omd-ci-workflow
 #
 # Purpose & Governance Contract:
 # 1. Hosted centrally in NOAA-EMC/omd-ci-workflow and shared with customer
@@ -601,7 +601,7 @@ jobs:
           overall_rc=0
 
           # --------------------------------------------------------------------
-          # PHASE A: Locate & Validate Untrusted Exclude File (Req 3 & Req 4)
+          # PHASE A: Locate & Validate Untrusted Exclude File
           # --------------------------------------------------------------------
           excl_rel="${EXCLUDE_FILE_INPUT#./}"
           excl_rel="${excl_rel%/}"
@@ -987,7 +987,7 @@ jobs:
               continue
             fi
 
-            # 3. Untrusted Symlink vs. Regular File-Type Verification (Req 5.1 & 5.2).
+            # 3. Untrusted Symlink vs. Regular File-Type Verification.
             inspect_path="${cand_entry}"
             is_symlink=0
             if [[ -L "${cand_entry}" ]]; then
@@ -1220,10 +1220,7 @@ jobs:
       # paths, and symlink escapes; copies regular files only.
       # ------------------------------------------------------------------------
       - name: Mirror ci_artifact into workspace folder (Optional)
-        if: >-
-          ${{ !cancelled() && inputs.workspace_artifact_dir != ''
-          && (steps.yamllint-check.outcome == 'success'
-          || steps.yamllint-check.outcome == 'failure') }}
+        if: ${{ !cancelled() && inputs.workspace_artifact_dir != '' }}
         shell: bash
         env:
           MIRROR_DIR_REL: ${{ inputs.workspace_artifact_dir }}
@@ -1257,7 +1254,9 @@ jobs:
             exit 1
           fi
 
-          printf 'MIRRORED_ARTIFACT: %s\n' "${rel}" >> "${central_log}"
+          if [[ -f "${central_log}" ]]; then
+            printf 'MIRRORED_ARTIFACT: %s\n' "${rel}" >> "${central_log}"
+          fi
           find "${art_dir}" -maxdepth 1 -type f -exec cp -f -t "${real_target}" -- {} +
 
       # ------------------------------------------------------------------------
@@ -1266,9 +1265,7 @@ jobs:
       # mode (-I) so client workspace files cannot inject Python modules.
       # ------------------------------------------------------------------------
       - name: Write GitHub Step Summary
-        if: >-
-          ${{ !cancelled() && (steps.yamllint-check.outcome == 'success'
-          || steps.yamllint-check.outcome == 'failure') }}
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -1332,9 +1329,7 @@ jobs:
       # their own GitHub Actions retention ceiling without errors.
       # ------------------------------------------------------------------------
       - name: Upload downloadable ci_artifact
-        if: >-
-          ${{ !cancelled() && (steps.yamllint-check.outcome == 'success'
-          || steps.yamllint-check.outcome == 'failure') }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ inputs.artifact_name || 'ci_artifact_yamllint' }}

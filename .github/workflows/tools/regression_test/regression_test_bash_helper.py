@@ -5,8 +5,8 @@ Release Version: pillar_1_5_ci_1203_0951
 Located in .github/workflows/tools/regression_test/ to stay colocated with
 the Option 1 CI helper tools. Validates clean passes, zero-target runs,
 balanced Checkstyle XML findings, XSS/Markdown/control-character sanitization,
-untrusted exclude-file rule classes (DIR, EXT, FILE), untrusted regular and
-symlink target file-type security failures, dev-mode warning auditing,
+untrusted exclude-file rule classes (DIR, EXT, FILE, GLOB), untrusted regular
+and symlink target file-type security failures, dev-mode warning auditing,
 10 MiB cap tail-recovery, 65k truncation with guaranteed <details> closure,
 and fail-closed CLI error handling.
 """
@@ -124,9 +124,9 @@ class TestBashSummaryHelper(unittest.TestCase):
 
     def test_balanced_findings_and_spillover(self):
         """Verify 50-row balanced cap with spillover between NCO and SC."""
-        # Logic: create 40 NCO rows and 40 SC rows -> expect 25 + 25 = 50.
+        # Logic: create 40 NCO rows and 60 SC rows -> expect 25 + 25 = 50.
         nco = [{"source": f"NCO.r{i}"} for i in range(40)]
-        sc = [{"source": f"ShellCheck.SC{i}"} for i in range(40)]
+        sc = [{"source": f"ShellCheck.SC{i}"} for i in range(60)]
         balanced = MOD.select_balanced_findings(nco, sc, limit=50)
         self.assertEqual(len(balanced), 50)
         nco_cnt = sum(1 for r in balanced if r["source"].startswith("NCO."))
@@ -201,13 +201,14 @@ class TestBashSummaryHelper(unittest.TestCase):
                 "EXCLUDED_RULE: type=DIR | pattern=./ecf/*\n"
                 "EXCLUDED_RULE: type=EXT | pattern=*.env\n"
                 "EXCLUDED_RULE: type=FILE | pattern=./ush/setup.sh\n"
+                "EXCLUDED_RULE: type=GLOB | pattern=./parm/[ab]*.inc\n"
                 "FAIL (invalid_exclude_rule): traversal ../etc in .lst\n"
                 "SUMMARY: bash-check exiting with status 1\n",
             )
             body, has_findings = MOD.build_summary(tmp)
             # Justification: rule counters and grammar failures must surface.
             self.assertTrue(has_findings)
-            self.assertIn("DIR=1, EXT=1, FILE=1", body)
+            self.assertIn("DIR=1, EXT=1, FILE=1, GLOB=1", body)
             self.assertIn("invalid&#95;exclude&#95;rule", body)
 
     def test_untrusted_target_and_symlink_filetype_failures(self):
