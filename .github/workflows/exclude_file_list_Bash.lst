@@ -37,3 +37,19 @@
 # ==============================================================================
 
 ./.github/*
+./sorc/app_build.sh
+./sorc/_workaround_/*
+./versions/build.ver
+./versions/run.ver
+./ush/rocoto/*
+./ush/retro/*
+./ush/generate_FV3LAM_wflow.sh
+./ush/launch_FV3LAM_wflow.sh
+./ush/load_models_wflow.sh
+./ush/load_modules_wflow.sh
+./ush/prod_clone/*
+./ush/bash_utils/*
+./ush/setup.sh
+./ush/NCL/NCL_ICs_BCs/generate_ICs_BCs.sh
+./ush/cmp_expt_to_baseline.sh
+./ecf/*

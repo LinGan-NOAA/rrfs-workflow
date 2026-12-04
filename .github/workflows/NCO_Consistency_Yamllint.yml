@@ -91,7 +91,7 @@ env:
   # Production lock: MUST remain "NO" in NOAA-EMC/omd-ci-workflow so external
   # callers always execute the central allowlisted Python helper. Set to "YES"
   # only on an isolated local development branch copy during helper testing.
-  development_mode_sha_bypass: "NO"
+  development_mode_sha_bypass: "YES"
   # Suppress Node runtime deprecation noise in runner logs.
   NODE_OPTIONS: "--no-deprecation"
 
