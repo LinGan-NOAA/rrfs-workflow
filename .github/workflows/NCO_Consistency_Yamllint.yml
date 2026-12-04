@@ -407,7 +407,7 @@ jobs:
           rel="${rel%/}"
           if [[ -z "${rel}" || "${rel}" == "." || "${rel}" == /* || \
                 "${rel}" == *".."* || "${rel}" == *"\\"* || \
-                "${rel}" == ".git"* || "${rel}" == *"/.git"* ]]; then
+                "${rel}" =~ (^|/)\.git(/|$) ]]; then
             printf '::error::Invalid exclude_file path configuration.\n'
             exit 1
           fi
@@ -559,7 +559,7 @@ jobs:
           excl_rel="${excl_rel%/}"
           if [[ -z "${excl_rel}" || "${excl_rel}" == "." || "${excl_rel}" == /* || \
                 "${excl_rel}" == *".."* || "${excl_rel}" == *"\\"* || \
-                "${excl_rel}" == ".git"* || "${excl_rel}" == *"/.git"* ]]; then
+                "${excl_rel}" =~ (^|/)\.git(/|$) ]]; then
             log_audit "FAIL (invalid_exclude_file_path): exclude_file '${excl_rel}' (raw='${raw_excl_clean}') must be a clean repo-relative path."
             flush_xml
             log_audit "SUMMARY: yamllint-check exiting with status 1"
