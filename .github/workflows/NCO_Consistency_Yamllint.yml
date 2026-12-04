@@ -1291,6 +1291,13 @@ jobs:
           fi
 
           if [[ ! -f "${tool_py}" || -L "${tool_py}" ]]; then
+            {
+              printf '## NCO Yamllint Consistency CI\n\n'
+              printf ':x: **Summary Helper Unavailable:** '
+              printf 'Could not locate `%s` at `%s` ' "${tool_rel}" "${tool_py}"
+              printf '(verify 40-char SHA `workflow_call`, `PINNED_OMD_CI_SHA`, '
+              printf 'or `development_mode_sha_bypass: "YES"` on local dev copies).\n'
+            } >> "${GITHUB_STEP_SUMMARY}"
             printf '::error::Summary helper script missing or invalid at %s\n' "${tool_py}"
             exit 1
           fi
