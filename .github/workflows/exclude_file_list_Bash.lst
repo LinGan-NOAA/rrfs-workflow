@@ -1,4 +1,5 @@
 ./.github/*
+./jobs
 ./sorc/app_build.sh
 ./sorc/_workaround_/*
 ./versions/*
