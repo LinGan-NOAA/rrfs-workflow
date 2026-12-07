@@ -1,6 +1,6 @@
 ./.github/*
 ./sorc/app_build.sh
-./sorc/_workaround_/*
+./sorc/_workaround_Q/*
 ./ush/rocoto/*
 ./ush/retro/*
 ./ush/generate_FV3LAM_wflow.sh
