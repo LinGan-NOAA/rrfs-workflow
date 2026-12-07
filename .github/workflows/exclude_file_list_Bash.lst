@@ -2,6 +2,7 @@
 ./sorc/app_build.sh
 ./sorc/_workaround_/*
 ./versions/*
+./ush/*
 ./ush/rocoto/*
 ./ush/retro/*
 ./ush/generate_FV3LAM_wflow.sh
