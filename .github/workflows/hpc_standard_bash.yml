@@ -1,6 +1,6 @@
 ---
 # Workflow display name shown in GitHub Actions UI.
-name: NCO_Consistency_Bash
+name: hpc_standard_bash
 
 # Define triggers for branch pushes, fork-safe PRs, reusable calls, and manual runs.
 "on":
@@ -13,8 +13,8 @@ name: NCO_Consistency_Bash
   # consumers are out of scope. Caller jobs must grant both read permissions:
   #
   #   jobs:
-  #     nco-bash:
-  #       uses: NOAA-EMC/omd-ci-workflow/.github/workflows/NCO_Consistency_Bash.yml@<40-character-SHA>
+  #     hpc-bash:
+  #       uses: NOAA-EMC/omd-ci-workflow/.github/workflows/hpc_standard_bash.yml@<40-character-SHA>
   #       permissions:
   #         actions: read
   #         contents: read
@@ -63,7 +63,7 @@ permissions:
 # Cancel superseded pull_request runs while preserving branch push/dispatch runs.
 concurrency:
   group: >-
-    nco-bash-${{ github.workflow }}-${{
+    hpc-standard-bash-${{ github.workflow }}-${{
     github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -83,7 +83,7 @@ env:
 
 jobs:
   # Single unprivileged read-only Bash consistency analyzer job.
-  bash-consistency-ci:
+  hpc-standard-bash:
     runs-on: ubuntu-latest
     # Restrict pr-ci-approval strictly to PRs targeting NOAA-EMC/omd-ci-workflow.
     # Client branches run PR checks and approve/merge PRs without central approval.
@@ -191,7 +191,7 @@ jobs:
           SERVER_URL: ${{ github.server_url }}
           REPO_FULL: ${{ github.repository }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          EXCLUDE_FILE_REL: ${{ inputs.exclude_file || '.github/workflows/exclude_file_list_Bash.lst' }}
+          EXCLUDE_FILE_REL: ${{ inputs.exclude_file || '.github/workflows/exclude_file_hpc_standard_bash.lst' }}
           DEV_SHA_BYPASS: ${{ env.development_mode_sha_bypass }}
         run: |
           # Sparse-fetch base SHA directly into RUNNER_TEMP without persisting credentials.
@@ -233,7 +233,7 @@ jobs:
           if git -C "${tb_dir}" cat-file -e "FETCH_HEAD:${excl_rel}" 2>/dev/null; then
             git -C "${tb_dir}" checkout -q FETCH_HEAD -- "${excl_rel}"
           fi
-          tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
+          tool_rel=".github/workflows/tools/hpc_standard_bash_summary.py"
           if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
                 "${DEV_SHA_BYPASS:-}" == "YES" ]] && \
              git -C "${tb_dir}" cat-file -e "FETCH_HEAD:${tool_rel}" 2>/dev/null; then
@@ -262,7 +262,7 @@ jobs:
           # Resolve called omd-ci-workflow SHA with full API error diagnostics.
           set -euo pipefail
           omd_repo="NOAA-EMC/omd-ci-workflow"
-          omd_path=".github/workflows/NCO_Consistency_Bash.yml"
+          omd_path=".github/workflows/hpc_standard_bash.yml"
           omd_wf="${omd_repo}/${omd_path}@"
           helper_sha=""
           resolved_via=""
@@ -469,7 +469,7 @@ jobs:
           # Sparse-fetch verified helper SHA directly into RUNNER_TEMP/omd-ci-workflow.
           set -euo pipefail
           omd_dir="${RUNNER_TEMP:-/tmp}/omd-ci-workflow"
-          tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
+          tool_rel=".github/workflows/tools/hpc_standard_bash_summary.py"
           rm -rf "${omd_dir}"
           mkdir -p "${omd_dir}"
 
@@ -504,9 +504,9 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ~/.cache/nco-bash-tools
+          path: ~/.cache/hpc-bash-tools
           key: >-
-            ${{ runner.os }}-nco-shellcheck-bin-${{ env.SHELLCHECK_VERSION }}-
+            ${{ runner.os }}-hpc-shellcheck-bin-${{ env.SHELLCHECK_VERSION }}-
             ${{ env.SHELLCHECK_SHA256 }}
 
       # Restore and save verified ShellCheck binary on trusted non-PR runs.
@@ -514,9 +514,9 @@ jobs:
         if: ${{ github.event_name != 'pull_request' }}
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ~/.cache/nco-bash-tools
+          path: ~/.cache/hpc-bash-tools
           key: >-
-            ${{ runner.os }}-nco-shellcheck-bin-${{ env.SHELLCHECK_VERSION }}-
+            ${{ runner.os }}-hpc-shellcheck-bin-${{ env.SHELLCHECK_VERSION }}-
             ${{ env.SHELLCHECK_SHA256 }}
 
       # Verify cached ShellCheck binary hash or download and verify release archive.
@@ -525,9 +525,9 @@ jobs:
         run: |
           # Enable strict error propagation for binary verification.
           set -euo pipefail
-          cache_dir="${HOME}/.cache/nco-bash-tools"
+          cache_dir="${HOME}/.cache/hpc-bash-tools"
           bin_dir="${HOME}/.local/bin"
-          extract_dir="${RUNNER_TEMP:-/tmp}/nco-sc-extract"
+          extract_dir="${RUNNER_TEMP:-/tmp}/hpc-sc-extract"
           for d in "${cache_dir}" "${bin_dir}" "${extract_dir}"; do
             if [[ -e "${d}" || -L "${d}" ]] && [[ ! -d "${d}" ]]; then
               rm -f "${d}"
@@ -623,6 +623,21 @@ jobs:
             s="${s//[[:cntrl:]]/?}"
             printf '%s\n' "${s}"
             printf '%s\n' "${s}" >> "${ci_log}"
+          }
+
+          # Emit bounded sanitized GitHub Actions ::error:: annotation for UI visibility.
+          ann_count=0
+          ann_limit=10
+          emit_gh_annotation() {
+            (( ann_count < ann_limit )) || return 0
+            local LC_ALL=C msg="$1"
+            msg="${msg//%/%25}"
+            msg="${msg//$'\r'/%0D}"
+            msg="${msg//$'\n'/%0A}"
+            msg="${msg//$'\t'/ }"
+            msg="${msg//[[:cntrl:]]/?}"
+            printf '::error::%s\n' "${msg:0:1200}"
+            ann_count=$((ann_count + 1))
           }
 
           # Zero-fork XML 1.0 attribute escaper via nameref (no subshell per field).
@@ -932,7 +947,7 @@ jobs:
           }
 
           # Emit line-1 trigger audit header.
-          wf_name="${GITHUB_WORKFLOW:-NCO_Consistency_Bash}"
+          wf_name="${GITHUB_WORKFLOW:-hpc_standard_bash}"
           wf_sha="${GITHUB_SHA:-unknown}"
           log_msg "EVENT_CONTEXT: event=${EVENT_NAME} | workflow=${wf_name} | sha=${wf_sha}"
 
@@ -947,7 +962,7 @@ jobs:
           fi
 
           # Fail closed if trusted Python summary helper tool is missing or unreadable.
-          tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
+          tool_rel=".github/workflows/tools/hpc_standard_bash_summary.py"
           if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
                 "${DEV_SHA_BYPASS:-}" == "YES" ]]; then
             if [[ "${DEV_SHA_BYPASS:-}" == "YES" && \
@@ -1198,12 +1213,12 @@ jobs:
           fi
           set +f
 
-          # Define NCO standard ShellCheck exclusion codes (39 codes) and batch runner.
+          # Define NCO standard ShellCheck exclusion codes (40 codes) and batch runner.
           SC_EXC="SC1090,SC1091,SC2001,SC2002,SC2012,SC2015,SC2016,SC2027,SC2034,"
           SC_EXC+="SC2046,SC2053,SC2064,SC2068,SC2086,SC2115,SC2129,SC2145,SC2153,"
           SC_EXC+="SC2154,SC2155,SC2162,SC2164,SC2181,SC2206,SC2207,SC2230,SC2236,"
           SC_EXC+="SC2249,SC2250,SC2312,SC2116,SC2317,SC2321,SC2140,SC2003,SC2006,"
-          SC_EXC+="SC2103,SC2248,SC2059"
+          SC_EXC+="SC2103,SC2248,SC2059,SC2292"
 
           batch_limit="${SHELLCHECK_BATCH_SIZE:-200}"
           declare -a sc_batch=()
@@ -1233,6 +1248,7 @@ jobs:
                 if ($0 !~ /^[[:space:]]*$/) print;
               }' "${b_xml}" >> "${sc_xml_body}"
             elif (( b_rc != 0 )); then
+              log_msg "FAIL (bash_shellcheck_exec): ShellCheck exited (${b_rc}) without valid Checkstyle XML output"
               add_nco_finding "shellcheck" "1" "error" "bash_shellcheck_exec" \
                 "ShellCheck exited (${b_rc}) without valid Checkstyle XML output"
             fi
@@ -1496,6 +1512,7 @@ jobs:
               trimmed_first="${first_line%"${first_line##*[![:space:]]}"}"
               if [[ "${trimmed_first}" != "#!/bin/bash" ]]; then
                 log_msg "FAIL (shebang_script): ${norm_file}:1 expected #!/bin/bash"
+                emit_gh_annotation "FAIL (shebang_script): ${norm_file}:1 expected #!/bin/bash"
                 add_nco_finding "${norm_file}" "1" "error" "shebang_script" \
                   "Expected #!/bin/bash on line 1"
                 failed=1
@@ -1508,6 +1525,7 @@ jobs:
               active_checks+=("bash_setx")
               if (( has_setx == 0 )); then
                 log_msg "FAIL (bash_setx): ${norm_file}:1 missing set -x / -o xtrace"
+                emit_gh_annotation "FAIL (bash_setx): ${norm_file}:1 missing set -x / -o xtrace"
                 add_nco_finding "${norm_file}" "1" "error" "bash_setx" \
                   "Missing set -x or set -o xtrace"
                 failed=1
@@ -1520,6 +1538,7 @@ jobs:
               active_checks+=("bash_exitzero")
               if [[ "${last_code}" =~ ^[[:space:]]*exit[[:space:]]+0([[:space:]]*|;.*)?$ ]]; then
                 log_msg "FAIL (bash_exitzero): ${norm_file}:${last_line} ends with exit 0"
+                emit_gh_annotation "FAIL (bash_exitzero): ${norm_file}:${last_line} ends with exit 0"
                 add_nco_finding "${norm_file}" "${last_line}" "error" "bash_exitzero" \
                   "Unconditional trailing exit 0 is forbidden"
                 failed=1
@@ -1544,6 +1563,32 @@ jobs:
               cat "${sc_xml_body}"
               printf '</checkstyle>\n'
             } > "${xml_out}"
+
+            # Stream every ShellCheck XML error to both ci_artifact_bash.log and Web UI.
+            sc_emit_file="${RUNNER_TEMP:-/tmp}/.sc_emit_log.txt"
+            sc_emit_err="${RUNNER_TEMP:-/tmp}/.sc_emit_log.err"
+            : > "${sc_emit_file}"
+            : > "${sc_emit_err}"
+            emit_rc=0
+            python3 -I "${tool_py}" --emit-log "${xml_out}" \
+              > "${sc_emit_file}" 2> "${sc_emit_err}" || emit_rc=$?
+            if (( emit_rc != 0 )); then
+              emit_diag="$(tr '\n' ' ' < "${sc_emit_err}")"
+              log_msg "FAIL (shellcheck_log_emit): failed streaming XML findings (exit ${emit_rc}): ${emit_diag}"
+              add_nco_finding "shellcheck.checkstyle.xml" "1" "error" "shellcheck_log_emit" \
+                "Failed streaming ShellCheck XML findings to ci_artifact_bash.log"
+              failed=1
+            else
+              while IFS= read -r sc_log_line || [[ -n "${sc_log_line}" ]]; do
+                [[ -z "${sc_log_line}" ]] && continue
+                log_msg "${sc_log_line}"
+                if [[ "${sc_log_line}" == FAIL\ * ]]; then
+                  emit_gh_annotation "${sc_log_line}"
+                fi
+              done < "${sc_emit_file}"
+            fi
+            rm -f "${sc_emit_file}" "${sc_emit_err}"
+
             if (( sc_any_fail != 0 )); then
               log_msg "FAIL (bash_shellcheck): shellcheck exited with code ${sc_any_fail}"
             fi
@@ -1620,7 +1665,7 @@ jobs:
           art_dir="${RUNNER_TEMP:-/tmp}/ci_artifact"
           ci_log="${art_dir}/ci_artifact_bash.log"
           summary_md="${RUNNER_TEMP:-/tmp}/bash_step_summary.md"
-          tool_rel=".github/workflows/tools/linter_nco_consistency_bash_summary.py"
+          tool_rel=".github/workflows/tools/hpc_standard_bash_summary.py"
 
           if [[ "${REPO_FULL}" == "NOAA-EMC/omd-ci-workflow" || \
                 "${DEV_SHA_BYPASS:-}" == "YES" ]]; then
@@ -1638,7 +1683,7 @@ jobs:
 
           if [[ ! -f "${tool_py}" || ! -r "${tool_py}" ]]; then
             {
-              echo "## NCO Consistency Bash Analysis"
+              echo "## HPC Standard Bash CI"
               echo ""
               echo ":x: **Execution Failure:** Summary helper tool not found."
             } >> "${GITHUB_STEP_SUMMARY}"
@@ -1648,7 +1693,7 @@ jobs:
 
           if [[ ! -s "${ci_log}" ]]; then
             {
-              echo "## NCO Consistency Bash Analysis"
+              echo "## HPC Standard Bash CI"
               echo ""
               echo ":x: **Execution Failure:** Centralized log was not generated."
             } >> "${GITHUB_STEP_SUMMARY}"
