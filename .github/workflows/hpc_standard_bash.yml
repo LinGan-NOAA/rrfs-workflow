@@ -27,7 +27,7 @@ name: hpc_standard_bash
         description: "Required repo-relative Bash exclusion list."
         required: false
         type: string
-        default: ".github/workflows/exclude_file_list_Bash.lst"
+        default: ".github/workflows/exclude_file_hpc_standard_bash.lst"
       # Colon-separated ShellCheck -P source search path.
       source_path:
         description: "Colon-separated ShellCheck -P source search path."
@@ -153,7 +153,7 @@ jobs:
             elif (.protection_rules | type) != "array" then
               error("missing or non-array .protection_rules")
             elif any(.protection_rules[]; type != "object" or (.type | type) != "string") then
-              error(".protection_rules contains an invalid rule")
+              error(".protection_rules contains an invalid rule")exclude_
             else
               ([.protection_rules[].type] | index("required_reviewers") != null)
             end
@@ -990,7 +990,7 @@ jobs:
           fi
 
           # Require the configured exclusion manifest, including the default path.
-          default_excl_rel=".github/workflows/exclude_file_list_Bash.lst"
+          default_excl_rel=".github/workflows/exclude_file_hpc_standard_bash.lst"
           excl_rel="${EXCLUDE_FILE_INPUT:-${default_excl_rel}}"
           norm_excl_rel="${excl_rel#./}"
           if ! is_safe_rel_path "${norm_excl_rel}"; then
