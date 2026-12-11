@@ -1,6 +1,45 @@
+# ==============================================================================
+# NOAA/NWS/OMD BASH EXCLUSION MANIFEST (exclude_file_list_Bash.lst)
+# Release Version: pillar_1_5_ci_1203_0951
+# Canonical Location: https://github.com/NOAA-EMC/omd-ci-workflow
+# ==============================================================================
+# UNTRUSTED RESOURCE SECURITY CONTRACT:
+# 1. Customers are permitted to customize their own copy of this file at
+#    .github/workflows/exclude_file_list_Bash.lst in their client branch.
+# 2. Because this file is customer-editable, NCO_Consistency_Bash.yml treats it
+#    strictly as an UNTRUSTED DATA RESOURCE:
+#    - Zero code, scripts, variables, or shell globs in this file are ever
+#      sourced, evaluated, or executed.
+#    - On pull_request runs, this file is fetched from the PR target base branch
+#      (trusted_base) and FAILS CLOSED if missing.
+#    - Rules are repository-relative paths or shell-style glob patterns.
+#      Supported wildcards are * (zero or more characters), ? (one character),
+#      and bracket classes such as [abc], [a-z], [!abc], and [[:digit:]].
+#      Wildcards match within one path component; ** has no special meaning.
+#      A trailing slash or /* selects the matched directory subtree.
+#
+#      (a) Directory Rule  : ./<rel_dir>/*   or  <rel_dir>/
+#          Example         : ./sorc/_workaround_/*
+#
+#      (b) Glob Rule       : ./sorc/*/test[0-9]?.sh
+#      (c) Exact File Rule : ./ush/setup.sh
+#
+#    - Absolute paths, parent traversal (..), shell operators/expansions,
+#      control bytes, and malformed glob classes fail closed with
+#      FAIL (invalid_exclude_rule). Patterns are never evaluated as shell code.
+#
+# REPOSITORY & CONSUMER POLICY:
+# - For zero exclusions in NOAA-EMC/omd-ci-workflow (so central scripts and
+#   workflows are continuously self-tested), comment out or remove active paths
+#   below.
+# - Customer repositories (such as omd-ci-rrfs-test or rrfs-workflow) should
+#   review and maintain only the entries needed for their own repository.
+# ==============================================================================
+
 ./.github/*
 ./sorc/app_build.sh
 ./sorc/_workaround_/*
+./versions/*
 ./ush/rocoto/*
 ./ush/retro/*
 ./ush/generate_FV3LAM_wflow.sh
