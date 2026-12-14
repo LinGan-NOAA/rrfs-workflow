@@ -231,6 +231,7 @@ export err=$?; err_chk
 #
 #-----------------------------------------------------------------------
 #
+# shellcheck disable=SC2045
 for files in $(ls rec_fv3sar_tile1_mem*)  ; do
   ncatted -a checksum,,d,,  "${files}"
 done

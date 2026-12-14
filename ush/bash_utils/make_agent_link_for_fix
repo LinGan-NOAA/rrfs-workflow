@@ -1,5 +1,6 @@
 #!/bin/bash
 set -x
+# shellcheck disable=SC1007
 mydir="$( CDPATH= cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 ushdir="$(dirname "$mydir")"
 basedir="$(dirname "$ushdir")"

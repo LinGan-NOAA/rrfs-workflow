@@ -19,11 +19,13 @@ function LargeOrNot {
   local filetype=$(file $filepath)
 
   if [ -n "$DATASIZE" ] && [ "$DATASIZE" -eq "$DATASIZE" ] 2>/dev/null; then #check if $DATASIZE is a number
+    # shellcheck disable=SC2004
     local qattr=$(( $DATASIZE * 1024 )) #conver to bytes
     if [[ $filesize -gt $qattr ]] && [[ ! "$filetype" == *"$TEXTTYPE"* ]]; then
       if_large=true
     else #also avoid large text files
       if [ -n "$FMAXSIZE" ] && [ "$FMAXSIZE" -eq "$FMAXSIZE" ] 2>/dev/null; then #check if $FMAXSIZE is a number
+        # shellcheck disable=SC2004
         local qattr=$(( $FMAXSIZE * 1024 )) #conver to bytes
         if [[ $filesize -gt $qattr ]]; then
           if_large=true
