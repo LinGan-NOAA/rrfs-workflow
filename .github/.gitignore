@@ -1,0 +1,4 @@
+# Developer files and cached files
+workflows/tools/__pycache__/
+workflows/tools/canned_data/
+workflows/tools/regression_test/__pycache__/
