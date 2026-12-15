@@ -1,16 +1,9 @@
----
-# This workflow is designed to help GitHub action
-# support with CI on NCO implementation Standard
-# Optimized for Code Manager and Repository
-# Administrator Governance
-#
-# Lin Gan, 10/29/2026
-
 name: docs
 
-"on":
+on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,162 +11,138 @@ permissions:
 jobs:
   docs:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 20
     steps:
-      - name: checkout
-        uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           path: rrfs-workflow
+          fetch-depth: 1
           submodules: true
+          persist-credentials: false
 
-      - name: Set up Python 3.10
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
+          python-version: "3.11"
 
-      - name: Install dependencies
+      - name: Install documentation dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install sphinx sphinxcontrib-bibtex sphinx-rtd-theme
+          python -m pip install sphinx sphinxcontrib-bibtex sphinx-rtd-theme myst-parser
 
-      - name: Inject CI Documentation
+      - name: Prepare guide and documentation theme
+        shell: bash
         run: |
-          cat << 'EOF' > rrfs-workflow/docs/source/ci_guidance.rst
-          ====================================================================
-          RRFS CI Design & Code Manager Usage Guide
-          These CI pipelines enforce only a subset of the NCO Implementation
-          Standards, as not all standards can be fully automated through a CI
-          process.
-          ====================================================================
+          set -euo pipefail
+          cd rrfs-workflow
 
-          System Architecture Design
-          --------------------------------------------------------------------
-          .. image:: ci_design_diagram.png
+          cp .github/workflows/READ.MD docs/source/ci_guidance.md
 
-          :width: 800
+          cat > docs/source/_static/ci_standard.css <<'EOF_CSS'
+          :root {
+            --ci-navy: #0B3D91;
+            --ci-slate: #1E293B;
+            --ci-border: #CBD5E1;
+            --ci-background: #F8FAFC;
+            --ci-pass: #15803D;
+            --ci-warning: #B45309;
+            --ci-fail: #B91C1C;
+            --ci-info: #0369A1;
+          }
 
-          :alt: CI Architecture and Sandbox Flowchart
+          body,
+          .wy-body-for-nav {
+            color: var(--ci-slate);
+            font-family: Inter, "Segoe UI", -apple-system,
+              BlinkMacSystemFont, sans-serif;
+          }
 
-          :align: center
+          .rst-content h1,
+          .rst-content h2 {
+            color: var(--ci-navy);
+            border-bottom: 2px solid var(--ci-border);
+            padding-bottom: 0.25rem;
+          }
 
-          Core Design Pattern
-          --------------------------------------------------------------------
-          Every CI test adheres to a strict standard to maintain uniformity:
+          .rst-content h3,
+          .rst-content h4 {
+            color: var(--ci-info);
+          }
 
-          * **Workflow File (.yml):** Named
-          ``NCO_Consistency_${CI_Test_Job_Name}.yml``.
+          code,
+          pre,
+          .rst-content tt,
+          .rst-content code {
+            font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
+            font-size: 0.9em;
+          }
 
-          * **Exclusion List (.lst):** Named
-          ``exclude_file_list_${CI_Test_Job_Name}.lst``. Admin-controlled
-          global bypass list.
+          .rst-content pre.literal-block,
+          .rst-content div[class^="highlight"] {
+            background: var(--ci-background);
+            border-left: 4px solid var(--ci-navy);
+            color: var(--ci-slate);
+          }
 
-          * **Regression Test (.sh):** Named
-          ``regression_test_${CI_Test_Job_Name}.sh``. A local sandbox to
-          verify linter logic.
+          .rst-content table.docutils thead th {
+            background: var(--ci-navy);
+            color: #FFFFFF;
+          }
 
-          * **Zero-Match Logic:** If a branch lacks target files, the CI
-          completes successfully (exit 0) and logs "No files found to check".
+          .rst-content table.docutils td,
+          .rst-content table.docutils th {
+            border-color: var(--ci-border);
+          }
 
-          * **Artifact Generation:** Outputs are logged to ``ci_run.log`` and
-          uploaded as artifacts.
+          .rst-content .admonition.note {
+            border-top-color: var(--ci-info);
+          }
 
-          Detailed CI Testing Specifications
-          --------------------------------------------------------------------
-          1. Bash Consistency (NCO_Consistency_Bash)
-          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          Multi-stage bash verification using ``shellcheck`` and custom
-          expressions. Enforces POSIX standards, requires the ``#!/bin/bash``
-          shebang, mandates ``set -x`` for operational traceability, and
-          prohibits unconditional ``exit 0`` at the EOF to prevent masked
-          failures.
+          .rst-content .admonition.warning {
+            border-top-color: var(--ci-warning);
+          }
+          EOF_CSS
 
-          Automatically scans files ending in ``.sh``/``.bash`` or residing in
-          ``jobs/`` and ``scripts/``. Bypass locally via ``# ci-ignore:
-          bash_setx`` or globally via PR tags (e.g., ``bash_shellcheck``).
+          cat >> docs/source/conf.py <<'EOF_CONF'
 
-          Code managers use ``exclude_file_list_Bash.lst``
-          for permanent repository exclusions.
+          source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
+          extensions.append("myst_parser")
+          html_css_files = ["ci_standard.css"]
+          EOF_CONF
 
-          2. Implementation Standard (NCO_Consistency_Implementation_Standard)
-          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          Enforces NCO EE2 checklist directory layouts. CI discovers all shell
-          scripts, builds a dynamic manifest, and feeds it to
-          ``linter_nco_implementation_standard.py``. It blocks subdirectories
-          in ``./jobs`` and ``./scripts``, prevents hardcoded paths
-          (``/lfs``), and validates ``err_chk`` usage post-MPI execution.
+          python - <<'PY'
+          from pathlib import Path
 
-          Code managers use ``exclude_file_list_Implementation_Standard.lst``
-          for permanent repository exclusions.
+          index_path = Path("docs/source/index.rst")
+          lines = index_path.read_text(encoding="utf-8").splitlines()
+          if not any(line.strip() == "ci_guidance" for line in lines):
+              try:
+                  toctree_index = lines.index(".. toctree::")
+              except ValueError as exc:
+                  raise SystemExit("docs/source/index.rst has no toctree") from exc
 
-          Execute ``./regression_test_python_Implementation_Standard.sh`` with
-          ``MOCK="YES"`` to test custom NCO Implementation Standard linter
-          logic against dummy files.
+              insert_index = toctree_index + 1
+              while insert_index < len(lines):
+                  line = lines[insert_index]
+                  if line.strip() and not line.lstrip().startswith(":"):
+                      break
+                  insert_index += 1
+              lines.insert(insert_index, "   ci_guidance")
+              index_path.write_text(
+                  "\n".join(lines) + "\n", encoding="utf-8"
+              )
+          PY
 
-          3. Python Consistency (NCO_Consistency_Python)
-          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          Executes ``flake8`` for PEP-8 syntax validation and ``pytest`` for
-          unit test coverage (with ``pytest-cov``). It dynamically excludes
-          common virtual environments (``venv``, ``build``) to prevent
-          pipeline bloating.
+      - name: Build Sphinx HTML documentation
+        run: sphinx-build -b html rrfs-workflow/docs/source rrfs-workflow/docs/build/html
 
-          Target configurations and workflows written in Python. Emergency
-          bypasses are available via ``python_flake8`` or ``python_pytest`` PR
-          flags.
-
-          Code managers use ``exclude_file_list_python.lst``
-          for permanent repository exclusions.
-
-          4. Yamllint Standard (NCO_Consistency_Yamllint)
-          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          Utilizes the standard ``yamllint`` utility to ensure foundational
-          syntax correctness, enforcing a maximum line length of 120
-          characters and blocking trailing spaces.
-
-          Code managers use ``exclude_file_list_Yamllint.lst``
-          for permanent repository exclusions.
-
-          Fails on broken syntax. Excludes GitHub workflows by default to
-          prevent conflicts. Inline skip via ``# ci-ignore: yamllint``.
-
-          5. Yamllint Scientific
-          (NCO_Consistency_Yamllint_Scientific_Hierarchical)
-          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-          Deploys a custom PyYAML ``UniqueKeyLoader`` parser. It prevents
-          catastrophic parameter overwrites in JEDI/MPAS models by throwing
-          hard errors if duplicate keys are detected within a configuration
-          block (which standard parsers overwrite silently).
-
-          Includes GitHub workflows to ensure maximum repository integrity.
-          Bypass specific scientific parameters via ``# ci-ignore:
-          yamllint_scientific``.
-
-          Code managers use ``exclude_file_list_Yamllint_Scientific_Hierarchical.lst``
-          for permanent repository exclusions.
-
-          Skipping & Disabling Checks
-          --------------------------------------------------------------------
-          1. **Global Skip (PR Message):** Add ``ci-ignore: <job_name>`` to
-          commit/PR bodies.
-
-          2. **File-level Skip (Inline):** Place ``# ci-ignore: <job_name>``
-          directly in the target file.
-
-          3. **Repository-level Skip:** Add paths to the respective
-          ``exclude_file_list_*.lst`` files.
-
-          EOF
-
-          if [ -f rrfs-workflow/docs/source/index.rst ]; then
-            if ! grep -q "ci_guidance"                 rrfs-workflow/docs/source/index.rst; then
-              sed -i '/.. toctree::/a \   ci_guidance'                 rrfs-workflow/docs/source/index.rst
-            fi
-          fi
-
-      - name: Build docs
-        run: |
-          cd rrfs-workflow/docs
-          sphinx-build source build
-
-      - uses: actions/upload-artifact@v4
+      - name: Upload documentation artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: rrfs-workflow docs
-          path: rrfs-workflow/docs/build
+          name: rrfs-workflow-docs
+          path: rrfs-workflow/docs/build/html
+          if-no-files-found: error
+          include-hidden-files: false
