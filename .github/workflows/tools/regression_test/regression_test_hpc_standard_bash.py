@@ -41,7 +41,7 @@ def _check_duplicate_mapping_keys(loader, node, deep=False):
         key = loader.construct_object(key_node, deep=deep)
         if isinstance(key, (str, int, float, bool)) and key in mapping:
             raise ValueError("Duplicate YAML key detected: {!r}".format(key))
-        mapping[key] = loader.construct_object(value_node, deep=deep)
+        mapping[key] = loader.construct_object(value_node, deep=True)
     return mapping
 
 
@@ -321,7 +321,8 @@ def _ensure_canned_fixtures(repo_root):
     )
     _write_lf(
         "bash_skips/ush/inline_skip_setx.sh",
-        b"#!/bin/bash\n# ci-ignore: bash_setx\necho skip_setx\n",
+        b"#!/bin/bash\n# ci-ignore: bash_setx bash_exitzero\n"
+        b"echo skip_setx\n",
     )
     _write_lf(
         "exclude_lists/valid_rules.lst",
@@ -329,7 +330,8 @@ def _ensure_canned_fixtures(repo_root):
         b"./sorc/_workaround_/*\n"
         b"*.env\n"
         b"./ush/skip_exact.sh\n"
-        b"./ush/glob_[0-9]?.sh\n",
+        b"./ush/glob_[0-9]?.sh\n"
+        b"./a/b/*.cfg\n",
     )
     _write_lf(
         "exclude_lists/invalid_rules.lst",
@@ -370,6 +372,13 @@ def _ensure_canned_fixtures(repo_root):
         "artifact_bundles/sample_run/inline_skipped_directives.txt",
         b"",
     )
+    gsi_source = os.path.join(
+        repo_root, "scripts", "exrrfs_analysis_gsi.sh"
+    )
+    if os.path.isfile(gsi_source):
+        with open(gsi_source, "rb") as source_fh:
+            gsi_bytes = source_fh.read().replace(b"\r\n", b"\n")
+        _write_lf("exrrfs_analysis_gsi.sh", gsi_bytes)
     return canned_root, created
 
 
@@ -511,7 +520,8 @@ class TestHpcStandardBashBackwardCompatibility(unittest.TestCase):
         bin_dir = os.path.join(tmp_dir, "bin")
         os.makedirs(ws_dir, exist_ok=True)
         os.makedirs(rtmp_dir, exist_ok=True)
-        self._install_mock_shellcheck(bin_dir)
+        if os.environ.get("USE_REAL_SHELLCHECK") != "1":
+            self._install_mock_shellcheck(bin_dir)
         self._install_python3_command(bin_dir)
 
         helper_dst = os.path.join(
@@ -556,8 +566,11 @@ class TestHpcStandardBashBackwardCompatibility(unittest.TestCase):
     def _execute_bash_check(self, ws_dir, rtmp_dir, bin_dir, excl_rel, **kw):
         """Execute extracted bash-check script and return (proc, log_text)."""
         env = os.environ.copy()
+        executable_bin_dir = (
+            bin_dir if os.name == "nt" else self._bash_path(bin_dir)
+        )
         env["PATH"] = "{}{}{}".format(
-            self._bash_path(bin_dir),
+            executable_bin_dir,
             os.pathsep,
             env.get("PATH", ""),
         )
@@ -596,6 +609,15 @@ class TestHpcStandardBashBackwardCompatibility(unittest.TestCase):
         try:
             self.assertEqual(self.wf_doc.get("name"), "hpc_standard_bash")
             self.assertNotIn("\r", self.wf_raw)
+            self.assertRegex(
+                self.wf_raw,
+                r"(?m)^    timeout-minutes: "
+                r"\$\{\{ fromJSON\(inputs\.timeout_minutes \|\| '30'\) \}\}$",
+            )
+            self.assertRegex(
+                self.wf_raw,
+                r"(?m)^  development_mode_sha_bypass: \"NO\"$",
+            )
             non_ascii = [ch for ch in self.wf_raw if ord(ch) > 127]
             self.assertEqual(non_ascii, [])
             steps = (
@@ -637,23 +659,44 @@ class TestHpcStandardBashBackwardCompatibility(unittest.TestCase):
             fn_glob_match = _extract_shell_function_block(
                 self.bash_check_script, "glob_path_matches"
             )
+            fn_ext_match = _extract_shell_function_block(
+                self.bash_check_script, "extension_path_matches"
+            )
             fn_cntrl = _extract_shell_function_block(
                 self.bash_check_script, "has_cntrl"
             )
+            fn_safe_rel = _extract_shell_function_block(
+                self.bash_check_script, "is_safe_rel_path"
+            )
             snippet = (
                 "set -uo pipefail\n"
-                "{}\n{}\n{}\n{}\n{}\n"
+                "{}\n{}\n{}\n{}\n{}\n{}\n{}\n"
                 "[[ $(classify_and_validate_exclude_rule './sorc/_workaround_/*') == 'DIR' ]]\n"
                 "[[ $(classify_and_validate_exclude_rule '*.env') == 'EXT' ]]\n"
                 "[[ $(classify_and_validate_exclude_rule './ush/setup.sh') == 'FILE' ]]\n"
                 "[[ $(classify_and_validate_exclude_rule './ush/t[0-9]?.sh') == 'GLOB' ]]\n"
+                "[[ $(classify_and_validate_exclude_rule './a/b/*.cfg') == 'EXT' ]]\n"
+                "[[ $(classify_and_validate_exclude_rule './a/b/*.tar.gz') == 'EXT' ]]\n"
                 "! classify_and_validate_exclude_rule '../escape.sh' >/dev/null 2>&1\n"
                 "! classify_and_validate_exclude_rule '/abs/path.sh' >/dev/null 2>&1\n"
                 "! classify_and_validate_exclude_rule 'bad;cmd' >/dev/null 2>&1\n"
+                "! classify_and_validate_exclude_rule 'dir\\\\file.sh' >/dev/null 2>&1\n"
+                "is_safe_rel_path 'ush/valid.sh'\n"
+                "! is_safe_rel_path 'ush\\\\invalid.sh' >/dev/null 2>&1\n"
                 "glob_path_matches 'ush/t1a.sh' 'ush/t[0-9]?.sh'\n"
                 "! glob_path_matches 'ush/sub/t1a.sh' 'ush/t[0-9]?.sh'\n"
+                "extension_path_matches 'a/b/ok.tar.gz' './a/b/*.tar.gz'\n"
+                "! extension_path_matches 'a/b/keep.gz' './a/b/*.tar.gz'\n"
+                "validate_glob_pattern 'ush/[-a].sh'\n"
+                "! validate_glob_pattern 'ush/[z-a].sh' >/dev/null 2>&1\n"
             ).format(
-                fn_cntrl, fn_has_glob, fn_val_glob, fn_glob_match, fn_classify
+                fn_cntrl,
+                fn_has_glob,
+                fn_val_glob,
+                fn_glob_match,
+                fn_classify,
+                fn_safe_rel,
+                fn_ext_match,
             )
             res = self._run_bash(snippet)
             self.assertEqual(res.returncode, 0, msg=res.stderr)
@@ -752,6 +795,22 @@ class TestHpcStandardBashBackwardCompatibility(unittest.TestCase):
                     os.path.join(ws_dir, "sorc", "_workaround_"),
                     exist_ok=True,
                 )
+                os.makedirs(os.path.join(ws_dir, "a", "b"), exist_ok=True)
+                os.makedirs(os.path.join(ws_dir, "a", "other"), exist_ok=True)
+                with open(
+                    os.path.join(ws_dir, "a", "b", "direct.cfg"),
+                    "w",
+                    encoding="utf-8",
+                    newline="\n",
+                ) as fh:
+                    fh.write("#!/bin/bash\nset -x\n")
+                with open(
+                    os.path.join(ws_dir, "a", "other", "sibling.cfg"),
+                    "w",
+                    encoding="utf-8",
+                    newline="\n",
+                ) as fh:
+                    fh.write("#!/bin/bash\nset -x\n")
                 with open(
                     os.path.join(ws_dir, "sorc", "_workaround_", "skip.sh"),
                     "w",
@@ -775,6 +834,9 @@ class TestHpcStandardBashBackwardCompatibility(unittest.TestCase):
                 self.assertIn(
                     "SUMMARY: bash-check exiting with status 0", log_text
                 )
+                self.assertIn("SKIPPED_FILE: a/b/direct.cfg", log_text)
+                self.assertIn("CHECKED_FILE: a/other/sibling.cfg", log_text)
+                self.assertNotIn("SKIPPED_FILE: a/other/sibling.cfg", log_text)
             REPORTER.record("step:bash-check(valid+exclude)", case, True)
         except Exception as exc:
             REPORTER.record(
@@ -824,6 +886,10 @@ class TestHpcStandardBashBackwardCompatibility(unittest.TestCase):
                 if symlink_created:
                     self.assertIn("FAIL (security_symlink):", log_text)
                 self.assertIn("inline_skip_all.sh", log_text)
+                self.assertIn(
+                    "DIRECTIVE: # ci-ignore: bash_setx bash_exitzero",
+                    log_text,
+                )
             if not symlink_created:
                 case += " (symlink privilege unavailable)"
             REPORTER.record(
@@ -919,6 +985,32 @@ class TestHpcStandardBashBackwardCompatibility(unittest.TestCase):
             self.assertEqual(log_state["checked_count"], 1)
             REPORTER.record("parse_central_log", case, True)
 
+            with tempfile.TemporaryDirectory() as emit_tmp:
+                finding_xml = os.path.join(
+                    emit_tmp, "shellcheck.checkstyle.xml"
+                )
+                with open(
+                    finding_xml, "w", encoding="utf-8", newline="\n"
+                ) as fh:
+                    fh.write(
+                        '<?xml version="1.0" encoding="UTF-8"?>\n'
+                        '<checkstyle version="4.3">'
+                        '<file name="./ush/bad.sh"><error line="4" '
+                        'column="1" severity="warning" message="Quote it" '
+                        'source="ShellCheck.SC2086"/></file></checkstyle>\n'
+                    )
+                emit_buf = io.StringIO()
+                with contextlib.redirect_stdout(emit_buf):
+                    emit_rc = self.summary_mod.main(
+                        ["--emit-log", finding_xml]
+                    )
+                self.assertEqual(emit_rc, 0)
+                self.assertIn(
+                    "FAIL (bash_shellcheck): ush/bad.sh:4:1",
+                    emit_buf.getvalue(),
+                )
+            REPORTER.record("main(--emit-log)", case, True)
+
             sc_rows, sc_tot, sc_over = self.summary_mod.parse_checkstyle(
                 os.path.join(bundle_dir, "shellcheck.checkstyle.xml")
             )
@@ -941,6 +1033,84 @@ class TestHpcStandardBashBackwardCompatibility(unittest.TestCase):
             REPORTER.record("main", case, True)
         except Exception as exc:
             REPORTER.record("hpc_standard_bash_summary", case, False, str(exc))
+            raise
+
+    def test_08_canned_gsi_script_syntax(self):
+        """Verify the canned GSI script is parsed by Bash without execution."""
+        case = "canned_data/exrrfs_analysis_gsi.sh"
+        try:
+            gsi_path = os.path.join(
+                self.canned_root, "exrrfs_analysis_gsi.sh"
+            )
+            result = self._run_bash(
+                "bash -n {}".format(shlex.quote(self._bash_path(gsi_path)))
+            )
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            REPORTER.record("canned_data/exrrfs_analysis_gsi.sh", case, True)
+        except Exception as exc:
+            REPORTER.record(
+                "canned_data/exrrfs_analysis_gsi.sh", case, False, str(exc)
+            )
+            raise
+
+    def test_09_multi_argument_messages_and_docs_layout(self):
+        """Verify message arguments are preserved and docs setup is portable."""
+        case = "workflow message helpers + docs.yml"
+        try:
+            _, approval_script = _extract_step_script(
+                self.wf_doc,
+                "Verify pr-ci-approval environment protection (Central PR only)",
+            )
+            emit_error_fn = _extract_shell_function_block(
+                approval_script, "emit_error"
+            )
+            log_msg_fn = _extract_shell_function_block(
+                self.bash_check_script, "log_msg"
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                ci_log = os.path.join(tmp, "ci_artifact_bash.log")
+                open(ci_log, "w", encoding="utf-8").close()
+                snippet = (
+                    "set -uo pipefail\n"
+                    "ci_log={}\n"
+                    "{}\n{}\n"
+                    "emit_error 'first' 'second'\n"
+                    "log_msg 'first' 'second'\n"
+                ).format(
+                    shlex.quote(self._bash_path(ci_log)),
+                    emit_error_fn,
+                    log_msg_fn,
+                )
+                result = self._run_bash(snippet)
+                self.assertEqual(result.returncode, 0, msg=result.stderr)
+                self.assertIn("first second", result.stdout)
+                self.assertIn("first second", result.stderr)
+                with open(ci_log, "r", encoding="utf-8") as fh:
+                    self.assertIn("first second", fh.read())
+
+            docs_path = os.path.join(
+                self.repo_root, ".github", "workflows", "docs.yml"
+            )
+            with open(docs_path, "r", encoding="utf-8", newline="") as fh:
+                docs_text = fh.read()
+            self.assertNotIn("\r", docs_text)
+            mkdir_pos = docs_text.find("mkdir -p docs/source/_static")
+            css_pos = docs_text.find(
+                "cat > docs/source/_static/ci_standard.css"
+            )
+            self.assertGreaterEqual(mkdir_pos, 0)
+            self.assertGreater(mkdir_pos, -1)
+            self.assertLess(mkdir_pos, css_pos)
+            REPORTER.record(
+                "multi_argument_messages_and_docs_layout", case, True
+            )
+        except Exception as exc:
+            REPORTER.record(
+                "multi_argument_messages_and_docs_layout",
+                case,
+                False,
+                str(exc),
+            )
             raise
 
 

@@ -78,7 +78,7 @@ env:
   PINNED_OMD_CI_SHA: ""
   # Development-only bypass: set to "YES" to use local summary helper in cloned repos.
   # Hardcoded to "NO" in central production; remote callers cannot override this.
-  development_mode_sha_bypass: "YES"
+  development_mode_sha_bypass: "NO"
   NODE_OPTIONS: "--no-deprecation"
 
 jobs:
@@ -93,7 +93,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    timeout-minutes: 30
+    timeout-minutes: ${{ fromJSON(inputs.timeout_minutes || '30') }}
     steps:
       # Fail closed on central repo PRs if pr-ci-approval lacks required_reviewers.
       - name: Verify pr-ci-approval environment protection (Central PR only)
@@ -122,7 +122,7 @@ jobs:
             printf '%s' "${value:0:1000}"
           }
           emit_error() {
-            local message="$1"
+            local message="$*"
             local LC_ALL=C log_message="${message}"
             log_message="${log_message//$'\r'/ }"
             log_message="${log_message//$'\n'/ }"
@@ -143,7 +143,9 @@ jobs:
           if ! gh api "${endpoint}" > "${resp_file}" 2> "${err_file}"; then
             api_diag="$(compact_diag "$(<"${err_file}")")"
             rm -f "${resp_file}" "${err_file}" "${parse_out}" "${parse_err}"
-            emit_error "Failed querying ${endpoint}: ${api_diag:-gh api returned no diagnostic}. Ensure 'pr-ci-approval' exists and caller grants actions: read."
+            emit_error \
+              "Failed querying ${endpoint}: ${api_diag:-gh api returned no diagnostic}. " \
+              "Ensure 'pr-ci-approval' exists and caller grants actions: read."
             exit 1
           fi
 
@@ -160,7 +162,9 @@ jobs:
           ' "${resp_file}" > "${parse_out}" 2> "${parse_err}"; then
             parse_diag="$(compact_diag "$(<"${parse_err}")")"
             rm -f "${resp_file}" "${err_file}" "${parse_out}" "${parse_err}"
-            emit_error "Could not parse environment API response from ${endpoint}: ${parse_diag:-jq failed without a diagnostic}."
+            emit_error \
+              "Could not parse environment API response from ${endpoint}: " \
+              "${parse_diag:-jq failed without a diagnostic}."
             exit 1
           fi
           has_reviewers="$(<"${parse_out}")"
@@ -170,7 +174,9 @@ jobs:
             exit 1
           fi
           if [[ "${has_reviewers}" != "true" ]]; then
-            emit_error "Environment 'pr-ci-approval' in ${REPO_FULL} exists but does not have 'Required reviewers' enabled."
+            emit_error \
+              "Environment 'pr-ci-approval' in ${REPO_FULL} exists but does not " \
+              "have 'Required reviewers' enabled."
             exit 1
           fi
 
@@ -207,7 +213,7 @@ jobs:
           excl_rel="${EXCLUDE_FILE_REL#./}"
           excl_rel="${excl_rel%/}"
           if [[ -z "${excl_rel}" || "${excl_rel}" == "." || "${excl_rel}" == /* || \
-                "${excl_rel}" == *\* || "${excl_rel}" == ".." || \
+                "${excl_rel}" == *\\* || "${excl_rel}" == ".." || \
                 "${excl_rel}" == "../"* || "${excl_rel}" == *"/.." || \
                 "${excl_rel}" == *"/../"* || "${excl_rel}" == ".git"* || \
                 "${excl_rel}" == *"/.git"* ]]; then
@@ -276,7 +282,7 @@ jobs:
             printf '%s' "${value:0:1000}"
           }
           emit_error() {
-            local message="$1"
+            local message="$*"
             local LC_ALL=C log_message="${message}"
             log_message="${log_message//$'\r'/ }"
             log_message="${log_message//$'\n'/ }"
@@ -348,7 +354,9 @@ jobs:
                 ' "${r_json}" > "${r_parse_out}" 2> "${r_parse_err}"; then
                 parse_diag="$(compact_diag "$(<"${r_parse_err}")")"
                 rm -f "${r_json}" "${r_err}" "${r_parse_out}" "${r_parse_err}"
-                emit_error "Could not parse Actions run-attempt response from ${run_ep}: ${parse_diag:-jq failed without a diagnostic}."
+                emit_error \
+                  "Could not parse Actions run-attempt response from ${run_ep}: " \
+                  "${parse_diag:-jq failed without a diagnostic}."
                 exit 1
               fi
               ref_entry="$(<"${r_parse_out}")"
@@ -369,8 +377,11 @@ jobs:
               fi
             else
               r_diag="$(compact_diag "$(<"${r_err}")")"
-              printf '::warning::Tier 2 API %s failed: %s. Ensure caller grants actions: read; cross-host/GHES callers are unsupported.\n' \
-                "${run_ep}" "${r_diag:-gh api returned no diagnostic}"
+              warn_msg="Tier 2 API ${run_ep} failed: "
+              warn_msg+="${r_diag:-gh api returned no diagnostic}. "
+              warn_msg+="Ensure caller grants actions: read; cross-host/GHES "
+              warn_msg+="callers are unsupported."
+              printf '::warning::%s\n' "${warn_msg}"
             fi
             rm -f "${r_json}" "${r_err}" "${r_parse_out}" "${r_parse_err}"
           fi
@@ -409,7 +420,9 @@ jobs:
           ' "${repo_json}" > "${repo_parse_out}" 2> "${repo_parse_err}"; then
             parse_diag="$(compact_diag "$(<"${repo_parse_err}")")"
             rm -f "${repo_json}" "${repo_err}" "${repo_parse_out}" "${repo_parse_err}"
-            emit_error "Could not parse repository API response from repos/${omd_repo}: ${parse_diag:-jq failed without a diagnostic}."
+            emit_error \
+              "Could not parse repository API response from repos/${omd_repo}: " \
+              "${parse_diag:-jq failed without a diagnostic}."
             exit 1
           fi
           def_branch="$(<"${repo_parse_out}")"
@@ -441,7 +454,9 @@ jobs:
           ' "${cmp_json}" > "${cmp_parse_out}" 2> "${cmp_parse_err}"; then
             parse_diag="$(compact_diag "$(<"${cmp_parse_err}")")"
             rm -f "${cmp_json}" "${cmp_err}" "${cmp_parse_out}" "${cmp_parse_err}"
-            emit_error "Could not parse comparison API response from ${cmp_ep}: ${parse_diag:-jq failed without a diagnostic}."
+            emit_error \
+              "Could not parse comparison API response from ${cmp_ep}: " \
+              "${parse_diag:-jq failed without a diagnostic}."
             exit 1
           fi
           cmp_status="$(<"${cmp_parse_out}")"
@@ -616,7 +631,7 @@ jobs:
 
           # Zero-fork logger stripping CR/LF/control bytes to prevent log injection.
           log_msg() {
-            local LC_ALL=C s="$1"
+            local LC_ALL=C s="$*"
             s="${s//$'\r'/}"
             s="${s//$'\n'/ }"
             s="${s//$'\t'/ }"
@@ -687,7 +702,7 @@ jobs:
           is_safe_rel_path() {
             local LC_ALL=C p="${1#./}"
             p="${p%/}"
-            [[ -n "${p}" && "${p}" != "." && "${p}" != /* && "${p}" != *\* ]] || return 1
+            [[ -n "${p}" && "${p}" != "." && "${p}" != /* && "${p}" != *\\* ]] || return 1
             [[ "${p}" != *[[:cntrl:]]* ]] || return 1
             [[ "${p}" != ".." && "${p}" != "../"* && "${p}" != *"/.." && "${p}" != *"/../"* ]] || return 1
             [[ "${p}" != ".git" && "${p}" != ".git/"* && "${p}" != *"/.git" && "${p}" != *"/.git/"* ]] || return 1
@@ -701,7 +716,8 @@ jobs:
 
           validate_glob_pattern() {
             local pattern="$1"
-            local component char in_class class_has_member i class_start range_start range_end
+            local component char in_class class_has_member i class_member_start
+            local range_start range_end
             local posix_class_re='^\[:(alnum|alpha|blank|cntrl|digit|graph|lower|print|punct|space|upper|xdigit):\]'
             local -a components=()
             [[ -n "${pattern}" && "${pattern}" != *"//"* ]] || return 1
@@ -712,6 +728,7 @@ jobs:
               [[ -n "${component}" && "${component}" != "." && "${component}" != ".." ]] || return 1
               in_class=0
               class_has_member=0
+              class_member_start=0
               i=0
               while (( i < ${#component} )); do
                 char="${component:i:1}"
@@ -724,11 +741,8 @@ jobs:
                   return 1
                 fi
                 if (( in_class == 1 )) && [[ "${char}" == "-" ]]; then
-                  class_start=1
-                  if [[ "${component:1:1}" == "!" || "${component:1:1}" == "^" ]]; then
-                    class_start=2
-                  fi
-                  if (( i > class_start )) && [[ "${component:i+1:1}" != "]" ]]; then
+                  if (( i > class_member_start )) && \
+                     [[ "${component:i+1:1}" != "]" ]]; then
                     range_start="${component:i-1:1}"
                     range_end="${component:i+1:1}"
                     [[ "${range_start}" != "]" && "${range_end}" != "[" ]] || return 1
@@ -740,6 +754,11 @@ jobs:
                     (( in_class == 0 )) || return 1
                     in_class=1
                     class_has_member=0
+                    class_member_start=$((i + 1))
+                    if [[ "${component:i+1:1}" == "!" ||
+                          "${component:i+1:1}" == "^" ]]; then
+                      class_member_start=$((i + 2))
+                    fi
                     ;;
                   ']')
                     (( in_class == 1 && class_has_member == 1 )) || return 1
@@ -793,6 +812,27 @@ jobs:
             return 0
           }
 
+          extension_path_matches() {
+            local rel_path="$1"
+            local pattern="${2#./}"
+            local suffix directory relative
+            if [[ "${pattern}" == "*."* && "${pattern}" != *"/"* ]]; then
+              suffix="${pattern#\*}"
+              [[ "${rel_path}" == *"${suffix}" ]]
+              return
+            fi
+            if [[ "${pattern}" == *"/*."* ]]; then
+              directory="${pattern%/*}"
+              suffix=".${pattern#*"/*."}"
+              relative="${rel_path#"${directory}/"}"
+              [[ "${rel_path}" == "${directory}/"* &&
+                 "${relative}" != *"/"* &&
+                 "${rel_path}" == *"${suffix}" ]]
+              return
+            fi
+            return 1
+          }
+
           # Rejects traversal, absolute paths, shell operators, and controls.
           classify_and_validate_exclude_rule() {
             local LC_ALL=C raw="$1"
@@ -843,8 +883,8 @@ jobs:
               fi
             fi
             if [[ "${norm}" == *"/*."* ]]; then
-              local dir_pfx="${norm%%/*\.*}"
-              local scoped_ext="${norm##*/*.}"
+              local dir_pfx="${norm%/*}"
+              local scoped_ext="${norm#*"/*."}"
               if [[ -n "${dir_pfx}" ]] && ! has_glob_meta "${dir_pfx}" && \
                  [[ "${scoped_ext}" =~ ^[A-Za-z0-9._+-]+$ ]] && \
                  ! has_glob_meta "${scoped_ext}"; then
@@ -1388,24 +1428,11 @@ jobs:
 
             ext_matched=0
             for ext_rule in "${exclude_exts[@]}"; do
-              norm_ext="${ext_rule#./}"
-              if [[ "${norm_ext}" == "*."* && "${norm_ext}" != *"/"* ]]; then
-                sfx="${norm_ext#\*}"
-                if [[ "${norm_file}" == *"${sfx}" ]]; then
-                  ext_matched=1
-                  printf 'MATCHED_FILE: %s (pattern: %s)\n' "${norm_file}" "${ext_rule}" >> "${excl_log}"
-                  log_msg "SKIPPED_FILE: ${norm_file} | REASON: exclude_file_list (${ext_rule})"
-                  break
-                fi
-              elif [[ "${norm_ext}" == *"/*."* ]]; then
-                e_dir="${norm_ext%%/*\.*}"
-                e_sfx=".${norm_ext##*/*.}"
-                if [[ "${norm_file}" == "${e_dir}/"* && "${norm_file}" == *"${e_sfx}" ]]; then
-                  ext_matched=1
-                  printf 'MATCHED_FILE: %s (pattern: %s)\n' "${norm_file}" "${ext_rule}" >> "${excl_log}"
-                  log_msg "SKIPPED_FILE: ${norm_file} | REASON: exclude_file_list (${ext_rule})"
-                  break
-                fi
+              if extension_path_matches "${norm_file}" "${ext_rule}"; then
+                ext_matched=1
+                printf 'MATCHED_FILE: %s (pattern: %s)\n' "${norm_file}" "${ext_rule}" >> "${excl_log}"
+                log_msg "SKIPPED_FILE: ${norm_file} | REASON: exclude_file_list (${ext_rule})"
+                break
               fi
             done
             (( ext_matched == 1 )) && continue
@@ -1469,18 +1496,12 @@ jobs:
             last_line=1
             last_code=""
             declare -a file_skip_lines=()
-            while IFS=$' ' read -r tag col1 col2 col3 col4 col5 col6 col7 col8; do
+            while IFS=$' ' read -r tag col1 remainder; do
               if [[ "${tag}" == "SKIP_LINE" ]]; then
-                file_skip_lines+=("${col1}:${col2}")
+                file_skip_lines+=("${col1}:${remainder}")
               elif [[ "${tag}" == "META" ]]; then
-                has_setx="${col1}"
-                skip_all="${col2}"
-                skip_sc="${col3}"
-                skip_sb="${col4}"
-                skip_sx="${col5}"
-                skip_ez="${col6}"
-                last_line="${col7}"
-                last_code="${col8}"
+                read -r has_setx skip_all skip_sc skip_sb skip_sx skip_ez \
+                  last_line last_code <<< "${col1} ${remainder}"
               fi
             done <<< "${awk_out}"
 
@@ -1551,7 +1572,9 @@ jobs:
           done < "${cand_sorted}"
           rm -f "${cand_sorted}" "${awk_script_path}"
           if (( eligible_target_files == 0 )); then
-            log_msg "NO_TARGETS: No eligible Bash target files remained after selection and exclusions; checks were skipped"
+            log_msg \
+              "NO_TARGETS: No eligible Bash target files remained after " \
+              "selection and exclusions; checks were skipped"
           fi
 
           # Flush remaining scripts in final ShellCheck batch and assemble XML.
@@ -1615,7 +1638,7 @@ jobs:
           rel_dir="${MIRROR_DIR#./}"
           rel_dir="${rel_dir%/}"
           if [[ -z "${rel_dir}" || "${rel_dir}" == "." || \
-                "${rel_dir}" == /* || "${rel_dir}" == *\* ]]; then
+                "${rel_dir}" == /* || "${rel_dir}" == *\\* ]]; then
             echo "::error::workspace_artifact_dir must be a safe relative path."
             exit 1
           fi

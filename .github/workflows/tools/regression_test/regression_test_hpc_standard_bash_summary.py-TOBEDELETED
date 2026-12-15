@@ -100,23 +100,36 @@ class TestHpcStandardBashSummary(unittest.TestCase):
             self.assertIn("WARNING (xml_oversized):", stdout_buf.getvalue())
 
             sym_path = os.path.join(tmp, "link.xml")
-            os.symlink(xml_path, sym_path)
-            stderr_buf = io.StringIO()
-            with contextlib.redirect_stderr(stderr_buf):
-                rc_sym = HELPER.main(["--emit-log", sym_path])
-            self.assertEqual(rc_sym, 1)
-            self.assertIn("symlink", stderr_buf.getvalue())
+            try:
+                os.symlink(xml_path, sym_path)
+            except OSError as exc:
+                if os.name != "nt" or getattr(exc, "winerror", None) != 1314:
+                    raise
+            else:
+                stderr_buf = io.StringIO()
+                with contextlib.redirect_stderr(stderr_buf):
+                    rc_sym = HELPER.main(["--emit-log", sym_path])
+                self.assertEqual(rc_sym, 1)
+                self.assertIn("symlink", stderr_buf.getvalue())
 
     def test_clean_pass_and_no_targets_step_summary(self):
         """Verify clean pass and NO_TARGETS rendering and CLI exit codes."""
         with tempfile.TemporaryDirectory() as tmp:
             _write_file(
                 tmp,
+                "excluded_files_from_list.txt",
+                "*.env\n",
+            )
+            _write_file(
+                tmp,
                 "ci_artifact_bash.log",
                 "EVENT_CONTEXT: event=push | workflow=hpc_standard_bash\n"
                 "POLICY_SOURCE: workspace (.github/workflows/"
-                "exclude_file_list_Bash.lst)\n"
+                "exclude_file_hpc_standard_bash.lst)\n"
                 "CHECKED_FILE: ush/clean.sh | CHECKS: bash_shellcheck\n"
+                "EXCLUDED_RULE: type=EXT | pattern=*.env\n"
+                "SKIPPED_FILE: ush/ignored.env | REASON: exclude_file_list "
+                "(*.env)\n"
                 "SUMMARY: bash-check exiting with status 0\n",
             )
             out_md = os.path.join(tmp, "summary.md")
@@ -129,6 +142,12 @@ class TestHpcStandardBashSummary(unittest.TestCase):
             self.assertTrue(body.startswith(HELPER.SUMMARY_MARKER))
             self.assertIn("## HPC Standard Bash CI", body)
             self.assertIn("No Bash syntax or convention issues found", body)
+            self.assertIn(
+                "exclude&#95;file&#95;hpc&#95;standard&#95;bash&#46;lst",
+                body,
+            )
+            self.assertIn("**Skipped Files:**", body)
+            self.assertIn("ush&#47;ignored&#46;env", body)
 
             _write_file(
                 tmp,

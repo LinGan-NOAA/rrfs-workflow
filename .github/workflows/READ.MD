@@ -23,12 +23,7 @@ conventions. It does not execute repository scripts.
 | --- | --- | --- |
 | `hpc_standard_bash.yml` | **Complete** | Read-only Bash analyzer and artifact producer. |
 | `hpc_standard_bash_pr_comment.yml` | **Complete** | Supporting component of the completed Bash CI; publishes the sanitized result to a PR. |
-| `NCO_Consistency_Implementation_Standard.yml` | **Under development** | Implementation-standard checks. |
-| `NCO_Consistency_Python.yml` | **Under development** | Python lint and test checks. |
-| `NCO_Consistency_Yamllint.yml` | **Under development** | General YAML lint checks. |
-| `NCO_Consistency_Yamllint_Scientific_Hierarchical.yml` | **Under development** | Scientific configuration and duplicate-key checks. |
-| `NCO_Consistency_Bash.yml-rm` | **Under development** | Archived filename; not currently a runnable GitHub Actions workflow. |
-| `docs.yml` | **Under development** | Documentation build and artifact workflow. |
+| `docs.yml` | **Complete** | Documentation build and artifact workflow. |
 
 ## Documentation style
 

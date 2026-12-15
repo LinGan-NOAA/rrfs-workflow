@@ -230,6 +230,8 @@ def parse_checkstyle(xml_path, default_source="shellcheck"):
             elem.clear()
         elif event == "end" and elem.tag == "file":
             elem.clear()
+        elif event == "end":
+            elem.clear()
 
     return rows, total, False
 
@@ -278,6 +280,8 @@ def emit_checkstyle_log_lines(xml_path, stream=None, tag="bash_shellcheck"):
             emitted += 1
             elem.clear()
         elif event == "end" and elem.tag == "file":
+            elem.clear()
+        elif event == "end":
             elem.clear()
 
     return emitted
@@ -686,7 +690,7 @@ def build_summary(artifact_dir):
         out.append("")
 
     if data["excl_rules"]:
-        out.append("**Configured `exclude_file_list_Bash.lst` Rules:**")
+        out.append("**Configured `exclude_file_hpc_standard_bash.lst` Rules:**")
         for rule in data["excl_rules"][:MAX_AUDIT_LIST_ITEMS]:
             out.append(f"- {md_code(rule)}")
         out.append("")
@@ -695,6 +699,15 @@ def build_summary(artifact_dir):
         out.append("**Matched Files Excluded by Manifest:**")
         for m_item in data["matched_excl"][:MAX_AUDIT_LIST_ITEMS]:
             out.append(f"- {md_code(m_item)}")
+        out.append("")
+
+    if log_state["skipped_files"]:
+        out.append("**Skipped Files:**")
+        for skipped_item in log_state["skipped_files"][:MAX_AUDIT_LIST_ITEMS]:
+            out.append(f"- {md_code(skipped_item)}")
+        if len(log_state["skipped_files"]) > MAX_AUDIT_LIST_ITEMS:
+            extra = len(log_state["skipped_files"]) - MAX_AUDIT_LIST_ITEMS
+            out.append(f"- *(+{extra} more skipped file(s) in log)*")
         out.append("")
 
     if log_state["skipped_checks"]:

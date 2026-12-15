@@ -102,19 +102,22 @@ jobs:
 
           # Same-repo PRs include pull_requests[0].number; verify state and head SHA.
           if [[ "${WF_PR_NUM}" =~ ^[0-9]+$ ]]; then
-            if gh api "repos/${REPO_FULL}/pulls/${WF_PR_NUM}" \
+            if ! gh api "repos/${REPO_FULL}/pulls/${WF_PR_NUM}" \
                 > "${pr_json}" 2> "${pr_err}"; then
-              matched="$(jq -r --arg sha "${WF_HEAD_SHA,,}" '
-                if (.state == "open") and
-                   ((.head.sha // "" | ascii_downcase) == $sha) then
-                  (.number | tostring)
-                else
-                  ""
-                end
-              ' "${pr_json}")"
-              if [[ "${matched}" =~ ^[0-9]+$ ]]; then
-                resolved_pr="${matched}"
-              fi
+              echo "::error::Failed resolving PR #${WF_PR_NUM}: $(tr '\n' ' ' < "${pr_err}")"
+              rm -f "${pr_json}" "${pr_err}"
+              exit 1
+            fi
+            matched="$(jq -r --arg sha "${WF_HEAD_SHA,,}" '
+              if (.state == "open") and
+                 ((.head.sha // "" | ascii_downcase) == $sha) then
+                (.number | tostring)
+              else
+                ""
+              end
+            ' "${pr_json}")"
+            if [[ "${matched}" =~ ^[0-9]+$ ]]; then
+              resolved_pr="${matched}"
             fi
           fi
 
@@ -122,17 +125,23 @@ jobs:
           if [[ -z "${resolved_pr}" && -n "${WF_HEAD_OWNER}" && -n "${WF_HEAD_BRANCH}" ]]; then
             head_q="$(jq -rn --arg o "${WF_HEAD_OWNER}" --arg b "${WF_HEAD_BRANCH}" \
               '($o + ":" + $b) | @uri')"
-            if gh api --paginate "repos/${REPO_FULL}/pulls?state=open&head=${head_q}" \
+            if ! gh api --paginate \
+                "repos/${REPO_FULL}/pulls?state=open&head=${head_q}" \
                 > "${pr_json}" 2> "${pr_err}"; then
-              matched="$(jq -rs --arg sha "${WF_HEAD_SHA,,}" '
-                [ .[] | (if type == "array" then .[] else . end)
-                  | select((.state == "open") and
-                           ((.head.sha // "" | ascii_downcase) == $sha))
-                  | .number ][0] // empty | tostring
-              ' "${pr_json}")"
-              if [[ "${matched}" =~ ^[0-9]+$ ]]; then
-                resolved_pr="${matched}"
-              fi
+              echo "::error::Failed listing open PRs for " \
+                "${WF_HEAD_OWNER}:${WF_HEAD_BRANCH}: " \
+                "$(tr '\n' ' ' < "${pr_err}")"
+              rm -f "${pr_json}" "${pr_err}"
+              exit 1
+            fi
+            matched="$(jq -rs --arg sha "${WF_HEAD_SHA,,}" '
+              [ .[] | (if type == "array" then .[] else . end)
+                | select((.state == "open") and
+                         ((.head.sha // "" | ascii_downcase) == $sha))
+                | .number ][0] // empty | tostring
+            ' "${pr_json}")"
+            if [[ "${matched}" =~ ^[0-9]+$ ]]; then
+              resolved_pr="${matched}"
             fi
           fi
           rm -f "${pr_json}" "${pr_err}"
@@ -186,7 +195,8 @@ jobs:
               echo "::error::Invalid default-branch SHA in dev mode: '${DEFAULT_SHA}'"
               exit 1
             fi
-            echo "::warning::development_mode_sha_bypass=YES; fetching helper from ${CALLER_REPO}@${DEFAULT_SHA} (default branch only)."
+            echo "::warning::development_mode_sha_bypass=YES; fetching helper " \
+              "from ${CALLER_REPO}@${DEFAULT_SHA} (default branch only)."
             printf 'helper_repo=%s\n' "${CALLER_REPO}" >> "${GITHUB_OUTPUT}"
             printf 'helper_sha=%s\n' "${DEFAULT_SHA}" >> "${GITHUB_OUTPUT}"
             exit 0
@@ -209,30 +219,34 @@ jobs:
           if [[ -z "${helper_sha}" && -n "${RUN_ID}" ]]; then
             run_ep="repos/${CALLER_REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT:-1}"
             r_json="${RUNNER_TEMP:-/tmp}/.run_attempt_pr.json"
-            if gh api "${run_ep}" > "${r_json}" 2>/dev/null; then
-              ref_entry="$(jq -r --arg p "${omd_path}" --arg r "${omd_repo}" \
-                --arg pfx "${omd_wf}" '
-                  [(.referenced_workflows // [])[]
-                   | select((.path // "") == $p
-                            or (.path // "") == ($r + "/" + $p)
-                            or ((.path // "") | endswith("/" + $p)))
-                   | select((.ref // "") | startswith($pfx))][0]
-                  | if . == null then empty else "\(.sha // "")|\(.ref // "")" end
-                ' "${r_json}" || true)"
-              if [[ -n "${ref_entry}" ]]; then
-                ref_sha="${ref_entry%%|*}"
-                ref_ref="${ref_entry#*|}"
-                if [[ ! "${ref_sha}" =~ ^[0-9a-fA-F]{40}$ || \
-                      "${ref_ref}" != "${omd_wf}${ref_sha}" ]]; then
-                  rm -f "${r_json}"
-                  echo "::error::Caller must pin ${omd_wf}<40-char-SHA> (got ${ref_ref})."
-                  exit 1
-                fi
-                helper_sha="${ref_sha}"
-                resolved_via="referenced_workflows_api"
-              fi
+            r_err="${RUNNER_TEMP:-/tmp}/.run_attempt_pr.err"
+            if ! gh api "${run_ep}" > "${r_json}" 2> "${r_err}"; then
+              echo "::error::Failed querying ${run_ep}: $(tr '\n' ' ' < "${r_err}")"
+              rm -f "${r_json}" "${r_err}"
+              exit 1
             fi
-            rm -f "${r_json}"
+            ref_entry="$(jq -r --arg p "${omd_path}" --arg r "${omd_repo}" \
+              --arg pfx "${omd_wf}" '
+                [(.referenced_workflows // [])[]
+                 | select((.path // "") == $p
+                          or (.path // "") == ($r + "/" + $p)
+                          or ((.path // "") | endswith("/" + $p)))
+                 | select((.ref // "") | startswith($pfx))][0]
+                | if . == null then empty else "\(.sha // "")|\(.ref // "")" end
+              ' "${r_json}")"
+            if [[ -n "${ref_entry}" ]]; then
+              ref_sha="${ref_entry%%|*}"
+              ref_ref="${ref_entry#*|}"
+              if [[ ! "${ref_sha}" =~ ^[0-9a-fA-F]{40}$ || \
+                    "${ref_ref}" != "${omd_wf}${ref_sha}" ]]; then
+                rm -f "${r_json}" "${r_err}"
+                echo "::error::Caller must pin ${omd_wf}<40-char-SHA> (got ${ref_ref})."
+                exit 1
+              fi
+              helper_sha="${ref_sha}"
+              resolved_via="referenced_workflows_api"
+            fi
+            rm -f "${r_json}" "${r_err}"
           fi
 
           # Tier 3: Owner-maintained pin for standalone cloned workflow copies.
@@ -247,9 +261,16 @@ jobs:
           fi
 
           # Allowlist check: helper_sha must be merged into omd-ci-workflow default branch.
-          def_branch="$(gh api "repos/${omd_repo}" --jq '.default_branch')"
-          cmp_status="$(gh api "repos/${omd_repo}/compare/${def_branch}...${helper_sha}" \
-            --jq '.status')"
+          if ! def_branch="$(gh api "repos/${omd_repo}" --jq '.default_branch')"; then
+            echo "::error::Failed resolving ${omd_repo} default branch."
+            exit 1
+          fi
+          if ! cmp_status="$(gh api \
+              "repos/${omd_repo}/compare/${def_branch}...${helper_sha}" \
+              --jq '.status')"; then
+            echo "::error::Failed comparing helper SHA ${helper_sha} with ${omd_repo}:${def_branch}."
+            exit 1
+          fi
           if [[ "${cmp_status}" != "identical" && "${cmp_status}" != "behind" ]]; then
             echo "::error::Helper SHA ${helper_sha} is not merged into ${omd_repo}:${def_branch} (${cmp_status})."
             exit 1
@@ -279,16 +300,8 @@ jobs:
 
           repo_url="${SERVER_URL%/}/${HELPER_REPO}.git"
           GIT_TERMINAL_PROMPT=0 git -C "${omd_dir}" init -q
-          if [[ "${HELPER_REPO}" == "NOAA-EMC/omd-ci-workflow" ]]; then
-            GIT_TERMINAL_PROMPT=0 git -C "${omd_dir}" -c protocol.version=2 \
-              fetch --no-tags --depth=1 --filter=blob:none "${repo_url}" "${HELPER_SHA}"
-          else
-            auth_b64="$(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w 0)"
-            GIT_TERMINAL_PROMPT=0 git -C "${omd_dir}" \
-              -c "http.extraHeader=Authorization: basic ${auth_b64}" \
-              -c protocol.version=2 \
-              fetch --no-tags --depth=1 --filter=blob:none "${repo_url}" "${HELPER_SHA}"
-          fi
+          GIT_TERMINAL_PROMPT=0 git -C "${omd_dir}" -c protocol.version=2 \
+            fetch --no-tags --depth=1 --filter=blob:none "${repo_url}" "${HELPER_SHA}"
 
           fetched_sha="$(git -C "${omd_dir}" rev-parse FETCH_HEAD)"
           if [[ "${fetched_sha,,}" != "${HELPER_SHA,,}" ]]; then
@@ -344,18 +357,38 @@ jobs:
               printf '[Workflow Run #%s](%s).\n' "${WF_RUN_ID}" "${run_url}"
             } > "${comment_md}"
           else
-            # Quarantine check: reject symlinks, subdirectories, or files > 10 MiB.
-            if find "${art_dir}" -type l | grep -q .; then
-              echo "::error::Refusing untrusted artifact containing symlinks."
+            # Quarantine check: accept only regular top-level files.
+            artifact_entries="${RUNNER_TEMP:-/tmp}/.artifact_entries"
+            if ! find "${art_dir}" -mindepth 1 -maxdepth 1 -print0 \
+                > "${artifact_entries}"; then
+              echo "::error::Failed enumerating untrusted artifact."
               exit 1
             fi
             max_bytes=$((10 * 1024 * 1024))
             while IFS= read -r -d '' f_item; do
-              f_sz="$(stat -c '%s' -- "${f_item}" 2>/dev/null || echo 0)"
-              if (( f_sz > max_bytes )); then
-                echo "::warning::Artifact file exceeds 10 MiB cap (${f_sz} bytes): $(basename "${f_item}")"
+              item_name="${f_item#"${art_dir}/"}"
+              if [[ -L "${f_item}" ]]; then
+                echo "::error::Refusing untrusted artifact symlink: ${item_name}"
+                exit 1
               fi
-            done < <(find "${art_dir}" -maxdepth 1 -type f -print0)
+              if [[ -d "${f_item}" ]]; then
+                echo "::error::Refusing untrusted artifact subdirectory: ${item_name}"
+                exit 1
+              fi
+              if [[ ! -f "${f_item}" ]]; then
+                echo "::error::Refusing non-file artifact entry: ${item_name}"
+                exit 1
+              fi
+              if ! f_sz="$(stat -c '%s' -- "${f_item}")"; then
+                echo "::error::Failed measuring artifact file: ${item_name}"
+                exit 1
+              fi
+              if (( f_sz > max_bytes )); then
+                echo "::error::Artifact file exceeds 10 MiB cap (${f_sz} bytes): ${item_name}"
+                exit 1
+              fi
+            done < "${artifact_entries}"
+            rm -f "${artifact_entries}"
 
             py_rc=0
             python3 -I "${tool_py}" --pr-comment "${art_dir}" "${comment_md}" \
@@ -368,11 +401,17 @@ jobs:
 
           # Upsert single sticky PR comment identified by HTML marker.
           comments_json="${RUNNER_TEMP:-/tmp}/.pr_comments.json"
-          gh api --paginate "repos/${REPO_FULL}/issues/${PR_NUMBER}/comments" \
-            > "${comments_json}"
-          existing_id="$(jq -rs --arg m "${marker}" '
+          if ! gh api --paginate "repos/${REPO_FULL}/issues/${PR_NUMBER}/comments" \
+              > "${comments_json}"; then
+            echo "::error::Failed listing comments for PR #${PR_NUMBER}."
+            rm -f "${comments_json}"
+            exit 1
+          fi
+          comment_author="github-actions[bot]"
+          existing_id="$(jq -rs --arg m "${marker}" --arg author "${comment_author}" '
             [ .[] | (if type == "array" then .[] else . end)
               | select((.body // "") | contains($m))
+              | select((.user.login // "") == $author)
               | .id ][0] // empty | tostring
           ' "${comments_json}")"
           rm -f "${comments_json}"
